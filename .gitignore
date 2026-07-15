@@ -1,8 +1,11 @@
-.venv/
 __pycache__/
-.ipynb_checkpoints/
-.env
-data/raw/
-database/*.db
+*.pyc
 .DS_Store
->>>>>>> 00725d69b8579047a9b4e7650bd04fb485141e3b
+.env
+*.env
+venv/
+.venv/
+.idea/
+.vscode/
+data/processed/*.joblib
+*.log

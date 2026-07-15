@@ -19,6 +19,7 @@ def connect_without_database():
 
     connection = mysql.connector.connect(
         host="127.0.0.1",
+        port=3000,
         user="aymo",
         password=password,
         autocommit=False,

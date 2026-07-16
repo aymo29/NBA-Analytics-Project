@@ -7,32 +7,33 @@ FROM shots s
 JOIN players p ON p.player_id = s.player_id
 GROUP BY p.full_name, s.shot_zone_basic, s.shot_zone_area
 HAVING COUNT(*) >= 5
-ORDER BY p.full_name, attempts DESC;
+ORDER BY attempts DESC
+LIMIT 50;
 
 -- 2. What percentage of shots does each player make, and who beats expectation?
 SELECT *
 FROM vw_player_shooting
 WHERE shot_attempts >= 25
-ORDER BY shooting_over_expected DESC;
-
+ORDER BY shooting_over_expected DESC
+LIMIT 25;
 -- 3. Which locations produce the highest expected value?
 SELECT *
 FROM vw_shot_zone_value
 WHERE attempts >= 25
-ORDER BY expected_points_per_shot DESC;
-
+ORDER BY expected_points_per_shot DESC
+LIMIT 20;
 -- 4. Which five-player lineups performed best?
 SELECT *
 FROM vw_lineup_performance
 WHERE possessions >= 20
-ORDER BY net_rating DESC;
-
+ORDER BY net_rating DESC
+LIMIT 20;
 -- 5. Player on/off impact.
 SELECT *
 FROM vw_player_on_off
 WHERE on_minutes >= 50
-ORDER BY on_off_net_rating_swing DESC;
-
+ORDER BY on_off_net_rating_swing DESC
+LIMIT 25;
 -- 6. Teammate interaction: net rating when two players share the floor.
 SELECT
     a.team_id,
@@ -51,4 +52,5 @@ JOIN players pa ON pa.player_id = a.player_id
 JOIN players pb ON pb.player_id = b.player_id
 GROUP BY a.team_id, a.player_id, b.player_id, pa.full_name, pb.full_name
 HAVING minutes_together >= 25
-ORDER BY net_rating DESC;
+ORDER BY net_rating DESC
+LIMIT 25;

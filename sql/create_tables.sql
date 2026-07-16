@@ -145,6 +145,7 @@ CREATE TABLE shots (
 CREATE TABLE play_by_play (
     game_id VARCHAR(20) NOT NULL,
     event_number INT NOT NULL,
+    action_id INT NOT NULL,
     period INT NOT NULL,
     clock VARCHAR(20),
     seconds_elapsed_game INT,
@@ -159,10 +160,14 @@ CREATE TABLE play_by_play (
     visitor_description TEXT,
     score VARCHAR(20),
     score_margin VARCHAR(20),
-    PRIMARY KEY (game_id, event_number),
-    CONSTRAINT fk_pbp_game FOREIGN KEY (game_id) REFERENCES games(game_id) ON DELETE CASCADE,
-    INDEX idx_pbp_game_period (game_id, period),
-    INDEX idx_pbp_players (player1_id, player2_id)
+    PRIMARY KEY (game_id, action_id),
+CONSTRAINT fk_pbp_game
+    FOREIGN KEY (game_id)
+    REFERENCES games(game_id)
+    ON DELETE CASCADE,
+INDEX idx_pbp_event (game_id, event_number),
+INDEX idx_pbp_game_period (game_id, period),
+INDEX idx_pbp_players (player1_id, player2_id)
 );
 
 -- A stint is a period of game time during which both five-player lineups stay unchanged.
@@ -275,8 +280,7 @@ JOIN (
         lsp.stint_id,
         lsp.team_id,
         GROUP_CONCAT(lsp.player_id ORDER BY lsp.player_id SEPARATOR '-') AS lineup_key,
-        GROUP_CONCAT(p.full_name ORDER BY lsp.lineup_slot SEPARATOR ' | ') AS lineup_players
-    FROM lineup_stint_players lsp
+        GROUP_CONCAT(p.full_name ORDER BY lsp.player_id SEPARATOR ' | ')    FROM lineup_stint_players lsp
     JOIN players p ON p.player_id = lsp.player_id
     GROUP BY lsp.stint_id, lsp.team_id
     HAVING COUNT(*) = 5

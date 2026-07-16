@@ -1,16 +1,19 @@
 """Download box scores, play-by-play, and shot charts from NBA.com Stats via nba_api."""
 from __future__ import annotations
 
+import re
+import sys
 import time
+import unicodedata
 from pathlib import Path
 from typing import Callable
 
 import pandas as pd
-from nba_api.stats.endpoints import boxscoretraditionalv2, playbyplayv2, shotchartdetail
-
-import sys
-from pathlib import Path
-
+from nba_api.stats.endpoints import (
+    boxscoretraditionalv2,
+    playbyplayv3,
+    shotchartdetail,
+)
 SRC_DIR = Path(__file__).resolve().parents[1]
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
@@ -92,55 +95,241 @@ def download_boxscores(game_ids: list[str]) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def elapsed_seconds(period: int, clock: str) -> int:
-    try:
-        minute, second = str(clock).split(":")
-        remaining = int(minute) * 60 + int(float(second))
-    except Exception:
-        remaining = 0
-    period_length = 720 if period <= 4 else 300
-    prior = min(period - 1, 4) * 720 + max(period - 5, 0) * 300
-    return prior + period_length - remaining
+def convert_v3_clock(raw_clock: str) -> str:
+    """Convert PT11M42.00S into 11:42."""
+    match = re.match(r"PT(\d+)M([\d.]+)S", str(raw_clock))
 
+    if not match:
+        return "0:00"
+
+    minutes = int(match.group(1))
+    seconds = int(float(match.group(2)))
+
+    return f"{minutes}:{seconds:02d}"
+
+
+def elapsed_seconds(period: int, clock: str) -> int:
+    regular_periods_before = min(period - 1, 4)
+    overtime_periods_before = max(period - 5, 0)
+
+    prior_seconds = (
+        regular_periods_before * 720
+        + overtime_periods_before * 300
+    )
+
+    match = re.match(r"PT(\d+)M([\d.]+)S", str(clock))
+
+    if not match:
+        remaining = 0
+    else:
+        minutes = int(match.group(1))
+        seconds = int(float(match.group(2)))
+        remaining = minutes * 60 + seconds
+
+    period_length = 720 if period <= 4 else 300
+
+    return prior_seconds + period_length - remaining
+
+EVENT_TYPE_MAP = {
+    "Made Shot": 1,
+    "Missed Shot": 2,
+    "Free Throw": 3,
+    "Rebound": 4,
+    "Turnover": 5,
+    "Foul": 6,
+    "Violation": 7,
+    "Substitution": 8,
+    "Timeout": 9,
+    "Jump Ball": 10,
+    "Ejection": 11,
+    "Period": 12,
+}
+
+
+def normalize_name(name: str) -> str:
+    text = unicodedata.normalize("NFKD", str(name))
+    text = "".join(character for character in text if not unicodedata.combining(character))
+    text = text.lower().replace(".", "").replace("'", "")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def resolve_incoming_player(
+    description,
+    game_id,
+    team_id,
+    boxscores,
+    players,
+):
+    """Resolve 'SUB: Brooks FOR Thompson' to Brooks's player ID."""
+    match = re.search(r"SUB:\s*(.*?)\s+FOR\s+", str(description), flags=re.IGNORECASE)
+
+    if not match:
+        return None
+
+    incoming_name = normalize_name(match.group(1))
+
+    roster = boxscores[
+        (boxscores["game_id"] == str(game_id).zfill(10))
+        & (boxscores["team_id"].astype(int) == int(team_id))
+    ]
+
+    roster = roster.merge(
+        players[["player_id", "full_name"]],
+        on="player_id",
+        how="left",
+    )
+
+    candidates = []
+
+    for player in roster.itertuples(index=False):
+        full_name = normalize_name(player.full_name)
+        parts = full_name.split()
+
+        if not parts:
+            continue
+
+        # Handles Brooks, VanVleet, Smith Jr., Diabaté, etc.
+        if full_name.endswith(incoming_name):
+            candidates.append(player)
+            continue
+
+        incoming_parts = incoming_name.split()
+
+        if incoming_parts and parts[-1] == incoming_parts[-1]:
+            if len(incoming_parts) == 1:
+                candidates.append(player)
+            elif parts[0].startswith(incoming_parts[0]):
+                candidates.append(player)
+
+    if len(candidates) == 1:
+        return int(candidates[0].player_id)
+
+    # Prefer players who recorded minutes when a name is ambiguous.
+    active_candidates = [
+        player for player in candidates
+        if pd.notna(player.minutes) and float(player.minutes) > 0
+    ]
+
+    if len(active_candidates) == 1:
+        return int(active_candidates[0].player_id)
+
+    return None
 
 def download_play_by_play(game_ids: list[str]) -> pd.DataFrame:
+    boxscores = pd.read_csv(
+        RAW_DATA_DIR / "player_game_boxscores.csv",
+        dtype={"game_id": str},
+    )
+    players = pd.read_csv(RAW_DATA_DIR / "players.csv")
+
+    boxscores["game_id"] = boxscores["game_id"].str.zfill(10)
+
     frames_out = []
+
     for index, game_id in enumerate(game_ids, 1):
         print(f"Play-by-play {index}/{len(game_ids)}: {game_id}")
+
         frames = retry(
-            lambda: playbyplayv2.PlayByPlayV2(game_id=game_id, timeout=60).get_data_frames(),
+            lambda: playbyplayv3.PlayByPlayV3(
+                game_id=game_id,
+                timeout=60,
+            ).get_data_frames(),
             f"play-by-play {game_id}",
         )
+
         frame = frames[0].copy()
-        frame["game_id"] = game_id
+
+        frame["game_id"] = str(game_id).zfill(10)
+        frame["event_number"] = frame["actionNumber"]
         frame["seconds_elapsed_game"] = frame.apply(
-            lambda r: elapsed_seconds(int(r["PERIOD"]), r["PCTIMESTRING"]), axis=1
+            lambda row: elapsed_seconds(int(row["period"]), row["clock"]),
+                axis=1,
         )
-        renamed = frame.rename(columns={
-            "EVENTNUM": "event_number",
-            "PERIOD": "period",
-            "PCTIMESTRING": "clock",
-            "EVENTMSGTYPE": "event_type",
-            "EVENTMSGACTIONTYPE": "event_action_type",
-            "PLAYER1_TEAM_ID": "team_id",
-            "PLAYER1_ID": "player1_id",
-            "PLAYER2_ID": "player2_id",
-            "PLAYER3_ID": "player3_id",
-            "HOMEDESCRIPTION": "home_description",
-            "NEUTRALDESCRIPTION": "neutral_description",
-            "VISITORDESCRIPTION": "visitor_description",
-            "SCORE": "score",
-            "SCOREMARGIN": "score_margin",
-        })
-        cols = [
-            "game_id", "event_number", "period", "clock", "seconds_elapsed_game",
-            "event_type", "event_action_type", "team_id", "player1_id", "player2_id",
-            "player3_id", "home_description", "neutral_description",
-            "visitor_description", "score", "score_margin",
+
+        frame["clock"] = frame["clock"].apply(convert_v3_clock)
+        frame["event_type"] = frame["actionType"].map(EVENT_TYPE_MAP).fillna(0).astype(int)
+        frame["event_action_type"] = 0
+        frame["team_id"] = pd.to_numeric(frame["teamId"], errors="coerce")
+        frame["player1_id"] = pd.to_numeric(frame["personId"], errors="coerce")
+        frame["player2_id"] = None
+        frame["player3_id"] = None
+        frame["action_id"] = frame["actionId"]
+
+        substitution_mask = frame["actionType"].eq("Substitution")
+
+        for row_index in frame[substitution_mask].index:
+            row = frame.loc[row_index]
+
+            frame.at[row_index, "player2_id"] = resolve_incoming_player(
+                description=row["description"],
+                game_id=game_id,
+                team_id=row["teamId"],
+                boxscores=boxscores,
+                players=players,
+            )
+
+        frame["home_description"] = frame["description"].where(frame["location"] == "h")
+        frame["visitor_description"] = frame["description"].where(frame["location"] == "v")
+        frame["neutral_description"] = frame["description"].where(
+            ~frame["location"].isin(["h", "v"])
+        )
+
+        # Existing pipeline expects visitor-home format.
+        frame["score"] = frame.apply(
+            lambda row: (
+                f"{row['scoreAway']} - {row['scoreHome']}"
+                if str(row["scoreAway"]).strip() and str(row["scoreHome"]).strip()
+                else None
+            ),
+            axis=1,
+        )
+
+        frame["score_margin"] = frame.apply(
+            lambda row: (
+                int(row["scoreHome"]) - int(row["scoreAway"])
+                if str(row["scoreHome"]).isdigit()
+                and str(row["scoreAway"]).isdigit()
+                else None
+            ),
+            axis=1,
+        )
+
+        columns = [
+            "game_id",
+            "event_number",
+            "period",
+            "clock",
+            "seconds_elapsed_game",
+            "event_type",
+            "event_action_type",
+            "team_id",
+            "player1_id",
+            "player2_id",
+            "player3_id",
+            "home_description",
+            "neutral_description",
+            "visitor_description",
+            "score",
+            "score_margin",
+            "action_id",
         ]
-        frames_out.append(renamed[cols])
+
+        frames_out.append(frame[columns])
         time.sleep(0.8)
-    return pd.concat(frames_out, ignore_index=True) if frames_out else pd.DataFrame()
+
+    if not frames_out:
+        return pd.DataFrame()
+
+    result = pd.concat(frames_out, ignore_index=True)
+
+    unresolved = result[
+        (result["event_type"] == 8)
+        & result["player2_id"].isna()
+    ]
+
+    print(f"Unresolved substitutions: {len(unresolved)}")
+
+    return result
 
 
 def download_shots(teams_df: pd.DataFrame) -> pd.DataFrame:
@@ -198,11 +387,26 @@ def main() -> None:
     teams = pd.read_csv(RAW_DATA_DIR / "teams.csv")
     game_ids = games["game_id"].str.zfill(10).tolist()
 
-    download_boxscores(game_ids).to_csv(RAW_DATA_DIR / "player_game_boxscores.csv", index=False)
-    download_play_by_play(game_ids).to_csv(RAW_DATA_DIR / "play_by_play.csv", index=False)
-    download_shots(teams).to_csv(RAW_DATA_DIR / "shots.csv", index=False)
-    print("Advanced NBA.com data downloaded.")
+    boxscore_path = RAW_DATA_DIR / "player_game_boxscores.csv"
+    play_by_play_path = RAW_DATA_DIR / "play_by_play.csv"
+    shots_path = RAW_DATA_DIR / "shots.csv"
 
+    if boxscore_path.exists():
+        print("Box-score file already exists—skipping download.")
+    else:
+        download_boxscores(game_ids).to_csv(boxscore_path, index=False)
+
+    if play_by_play_path.exists():
+        print("Play-by-play file already exists—skipping download.")
+    else:
+        download_play_by_play(game_ids).to_csv(play_by_play_path, index=False)
+
+    if shots_path.exists():
+        print("Shot file already exists—skipping download.")
+    else:
+        download_shots(teams).to_csv(shots_path, index=False)
+
+    print("Advanced NBA.com data downloaded.")
 
 if __name__ == "__main__":
     main()

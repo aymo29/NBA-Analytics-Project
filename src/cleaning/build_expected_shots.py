@@ -48,7 +48,7 @@ def main() -> None:
     ])
     model = Pipeline([
         ("features", transform),
-        ("model", LogisticRegression(max_iter=1000, class_weight="balanced")),
+        ("model", LogisticRegression(max_iter=1000)),
     ])
     model.fit(shots[NUMERIC + CATEGORICAL], shots["shot_made"].astype(int))
     probability = model.predict_proba(shots[NUMERIC + CATEGORICAL])[:, 1]

@@ -132,11 +132,12 @@ def load_data(connection) -> None:
             ])
         if not pbp.empty:
             insert_dataframe(cursor, "play_by_play", pbp, [
-                "game_id", "event_number", "period", "clock", "seconds_elapsed_game",
-                "event_type", "event_action_type", "team_id", "player1_id", "player2_id",
-                "player3_id", "home_description", "neutral_description",
-                "visitor_description", "score", "score_margin"
-            ])
+    "game_id", "event_number", "action_id", "period", "clock",
+    "seconds_elapsed_game", "event_type", "event_action_type",
+    "team_id", "player1_id", "player2_id", "player3_id",
+    "home_description", "neutral_description",
+    "visitor_description", "score", "score_margin"
+])
         if not stints.empty:
             insert_dataframe(cursor, "lineup_stints", stints, [
                 "stint_id", "game_id", "team_id", "opponent_team_id", "period",

@@ -179,6 +179,8 @@ CREATE TABLE lineup_stints (
     period INT NOT NULL,
     start_event_number INT NOT NULL,
     end_event_number INT NOT NULL,
+    start_action_id INT NOT NULL,
+    end_action_id INT NOT NULL,
     start_seconds_elapsed INT NOT NULL,
     end_seconds_elapsed INT NOT NULL,
     seconds_played INT NOT NULL,

@@ -140,11 +140,26 @@ def load_data(connection) -> None:
 ])
         if not stints.empty:
             insert_dataframe(cursor, "lineup_stints", stints, [
-                "stint_id", "game_id", "team_id", "opponent_team_id", "period",
-                "start_event_number", "end_event_number", "start_seconds_elapsed",
-                "end_seconds_elapsed", "seconds_played", "points_for", "points_against",
-                "estimated_possessions", "offensive_rating", "defensive_rating",
-                "net_rating", "expected_points_for", "shot_quality_per_attempt"
+                "stint_id",
+                "game_id",
+                "team_id",
+                "opponent_team_id",
+                "period",
+                "start_event_number",
+                "end_event_number",
+                "start_action_id",
+                "end_action_id",
+                "start_seconds_elapsed",
+                "end_seconds_elapsed",
+                "seconds_played",
+                "points_for",
+                "points_against",
+                "estimated_possessions",
+                "offensive_rating",
+                "defensive_rating",
+                "net_rating",
+                "expected_points_for",
+                "shot_quality_per_attempt",
             ])
         if not stint_players.empty:
             insert_dataframe(cursor, "lineup_stint_players", stint_players, [
@@ -160,22 +175,37 @@ def load_data(connection) -> None:
         cursor.execute(
             """
             UPDATE lineup_stints ls
-            LEFT JOIN (
-                SELECT
-                    ls2.stint_id,
-                    SUM(x.expected_points) AS expected_points_for,
-                    AVG(x.expected_points) AS shot_quality_per_attempt
-                FROM lineup_stints ls2
-                JOIN shots s
-                  ON s.game_id = ls2.game_id
-                 AND s.team_id = ls2.team_id
-                 AND s.event_number BETWEEN ls2.start_event_number AND ls2.end_event_number
-                JOIN shot_expected_values x
-                  ON x.game_id = s.game_id AND x.event_number = s.event_number
-                GROUP BY ls2.stint_id
-            ) q ON q.stint_id = ls.stint_id
-            SET ls.expected_points_for = q.expected_points_for,
-                ls.shot_quality_per_attempt = q.shot_quality_per_attempt
+                LEFT JOIN (
+                    SELECT
+                        ls2.stint_id,
+                        SUM(x.expected_points) AS expected_points_for,
+                        AVG(x.expected_points) AS shot_quality_per_attempt
+                    FROM lineup_stints ls2
+                    JOIN shots s
+                    ON s.game_id = ls2.game_id
+                    AND s.team_id = ls2.team_id
+                    JOIN (
+                        SELECT
+                            game_id,
+                            event_number,
+                            MIN(action_id) AS action_id
+                        FROM play_by_play
+                        WHERE event_type IN (1, 2)
+                        GROUP BY game_id, event_number
+                    ) shot_actions
+                    ON shot_actions.game_id = s.game_id
+                    AND shot_actions.event_number = s.event_number
+                    AND shot_actions.action_id
+                        BETWEEN ls2.start_action_id AND ls2.end_action_id
+                    JOIN shot_expected_values x
+                    ON x.game_id = s.game_id
+                    AND x.event_number = s.event_number
+                    GROUP BY ls2.stint_id
+                ) q
+                ON q.stint_id = ls.stint_id
+                SET
+                    ls.expected_points_for = q.expected_points_for,
+                    ls.shot_quality_per_attempt = q.shot_quality_per_attempt
             """
         )
         connection.commit()

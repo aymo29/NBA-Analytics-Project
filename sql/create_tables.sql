@@ -279,10 +279,22 @@ JOIN (
     SELECT
         lsp.stint_id,
         lsp.team_id,
-        GROUP_CONCAT(lsp.player_id ORDER BY lsp.player_id SEPARATOR '-') AS lineup_key,
-        GROUP_CONCAT(p.full_name ORDER BY lsp.player_id SEPARATOR ' | ')    FROM lineup_stint_players lsp
-    JOIN players p ON p.player_id = lsp.player_id
-    GROUP BY lsp.stint_id, lsp.team_id
+        GROUP_CONCAT(
+            lsp.player_id
+            ORDER BY lsp.player_id
+            SEPARATOR '-'
+        ) AS lineup_key,
+        GROUP_CONCAT(
+            p.full_name
+            ORDER BY lsp.player_id
+            SEPARATOR ' | '
+        ) AS lineup_players
+    FROM lineup_stint_players lsp
+    JOIN players p
+        ON p.player_id = lsp.player_id
+    GROUP BY
+        lsp.stint_id,
+        lsp.team_id
     HAVING COUNT(*) = 5
 ) identity
   ON identity.stint_id = ls.stint_id

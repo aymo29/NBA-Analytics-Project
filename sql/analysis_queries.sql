@@ -23,12 +23,20 @@ SELECT *
 FROM vw_lineup_performance
 WHERE possessions >= 20
 ORDER BY net_rating DESC;
--- 5. Player on/off impact.
+
+-- 5. Which players have the best raw plus-minus?
+-- The minutes requirement helps filter out small samples.
+SELECT *
+FROM vw_player_raw_plus_minus
+WHERE minutes >= 200
+ORDER BY raw_plus_minus DESC;
+
+-- 6. Player on/off impact.
 SELECT *
 FROM vw_player_on_off
 WHERE on_minutes >= 50
 ORDER BY on_off_net_rating_swing DESC;
--- 6. Teammate interaction: net rating when two players share the floor.
+-- 7. Teammate interaction: net rating when two players share the floor.
 SELECT
     a.team_id,
     pa.full_name AS player_a,

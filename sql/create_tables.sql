@@ -303,6 +303,39 @@ JOIN (
  AND identity.team_id = ls.team_id
 GROUP BY ls.team_id, identity.lineup_key, identity.lineup_players;
 
+-- Raw plus-minus aggregated from official player game box scores.
+-- This metric does not adjust for teammates, opponents, or game context.
+CREATE OR REPLACE VIEW vw_player_raw_plus_minus AS
+SELECT
+    b.team_id,
+    t.abbreviation AS team_abbreviation,
+    b.player_id,
+    p.full_name,
+    COUNT(*) AS games_played,
+    ROUND(SUM(b.minutes), 2) AS minutes,
+    ROUND(SUM(b.plus_minus), 2) AS raw_plus_minus,
+    ROUND(AVG(b.plus_minus), 2) AS plus_minus_per_game,
+    ROUND(
+        36 * SUM(b.plus_minus) /
+        NULLIF(SUM(b.minutes), 0),
+        2
+    ) AS plus_minus_per_36_minutes
+FROM player_game_boxscores b
+JOIN game_teams gt
+    ON gt.game_id = b.game_id
+    AND gt.team_id = b.team_id
+JOIN players p
+    ON p.player_id = b.player_id
+JOIN teams t
+    ON t.team_id = b.team_id
+WHERE b.minutes > 0
+    AND b.plus_minus IS NOT NULL
+GROUP BY
+    b.team_id,
+    t.abbreviation,
+    b.player_id,
+    p.full_name;
+
 CREATE OR REPLACE VIEW vw_player_on_off AS
 SELECT
     t.team_id,

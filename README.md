@@ -26,6 +26,7 @@ The database records this provenance in the `data_sources` table. Each game also
 - How does the team perform while that player is off the court?
 - Which players are associated with stronger offense or defense?
 - How does impact change depending on teammates?
+- Which players have the strongest cumulative raw plus-minus?
 
 ### Lineups
 
@@ -59,6 +60,20 @@ The database records this provenance in the `data_sources` table. Each game also
 | `vw_shot_zone_value` | Actual and expected value by court zone |
 | `vw_lineup_performance` | Minutes, possessions, points, ratings, and shot quality by lineup |
 | `vw_player_on_off` | On-court and off-court offense, defense, and net-rating swing |
+| `vw_player_raw_plus_minus` | Official cumulative, per-game, and per-36-minute raw plus-minus |
+
+### Raw plus-minus methodology
+
+`vw_player_raw_plus_minus` aggregates the official game-level `plus_minus`
+field from `player_game_boxscores` for Houston and Oklahoma City players.
+
+Raw plus-minus measures the team’s point differential while a player was on
+the court. For example, a raw plus-minus of `+918` means the player’s team
+outscored its opponents by 918 total points during that player’s minutes.
+
+This is an unadjusted descriptive statistic. It does not separate the player’s
+individual impact from teammates, opponents, role, playing time, or game
+context. Later Phase 3 models will account for some of these factors.
 
 ## Expected-shot model
 

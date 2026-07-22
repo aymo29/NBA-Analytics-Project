@@ -55,3 +55,21 @@ JOIN players pb ON pb.player_id = b.player_id
 GROUP BY a.team_id, a.player_id, b.player_id, pa.full_name, pb.full_name
 HAVING minutes_together >= 25
 ORDER BY net_rating DESC;
+-- 8. Final Phase 3 player-impact comparison.
+SELECT
+    team_abbreviation,
+    full_name,
+    minutes,
+    possessions,
+    raw_plus_minus,
+    raw_net_rating,
+    on_off_net_rating_swing,
+    ridge_apm,
+    coefficient_stability_std,
+    sign_consistency,
+    consensus_rank,
+    lineup_context_flag,
+    stability_flag
+FROM vw_player_impact
+WHERE meets_possession_threshold = 1
+ORDER BY consensus_rank, ridge_apm DESC;

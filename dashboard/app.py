@@ -491,140 +491,311 @@ else:
     )
 st.divider()
 
-st.header("Player On/Off Impact")
+st.header("Player Impact")
 st.write(
-    "Compare team performance when each player is on the court "
-    "with team performance when that player is off the court."
+    "Compare raw net rating, on/off net-rating swing, and "
+    "team-specific ridge adjusted plus-minus."
 )
 
 
-minimum_on_minutes = st.sidebar.slider(
-    "Minimum on-court minutes",
-    min_value=50,
+minimum_impact_possessions = st.sidebar.slider(
+    "Minimum player-impact possessions",
+    min_value=0,
     max_value=1000,
-    value=250,
+    value=200,
     step=50,
 )
-on_off_query = """
+
+stable_impact_only = st.sidebar.checkbox(
+    "Show only stable impact estimates",
+    value=False,
+)
+
+
+player_impact_query = """
 SELECT
     player_id,
     full_name,
-    on_minutes,
-    on_offensive_rating,
-    on_defensive_rating,
-    off_offensive_rating,
-    off_defensive_rating,
-    on_off_net_rating_swing
-FROM vw_player_on_off
+    minutes,
+    possessions,
+    raw_plus_minus,
+    raw_net_rating,
+    on_off_net_rating_swing,
+    ridge_apm,
+    coefficient_stability_std,
+    sign_consistency,
+    consensus_rank,
+    lineup_context_flag,
+    stability_flag
+FROM vw_player_impact
 WHERE team_id = %s
-  AND on_minutes >= %s
-ORDER BY on_off_net_rating_swing DESC;
+  AND possessions >= %s
+ORDER BY
+    consensus_rank,
+    ridge_apm DESC;
 """
 
-on_off_df = run_query(
-    on_off_query,
+
+player_impact_df = run_query(
+    player_impact_query,
     (
         selected_team_id,
-        minimum_on_minutes,
+        minimum_impact_possessions,
     ),
 )
-if on_off_df.empty:
+
+
+impact_numeric_columns = [
+    "minutes",
+    "possessions",
+    "raw_plus_minus",
+    "raw_net_rating",
+    "on_off_net_rating_swing",
+    "ridge_apm",
+    "coefficient_stability_std",
+    "sign_consistency",
+    "consensus_rank",
+]
+
+
+if not player_impact_df.empty:
+    for column in impact_numeric_columns:
+        player_impact_df[column] = pd.to_numeric(
+            player_impact_df[column],
+            errors="coerce",
+        )
+
+
+if stable_impact_only and not player_impact_df.empty:
+    player_impact_df = player_impact_df[
+        player_impact_df["stability_flag"] == "stable"
+    ].copy()
+
+
+if player_impact_df.empty:
     st.warning(
-        "No players meet the selected minimum-minute requirement."
+        "No players meet the selected possession and stability requirements."
     )
 
 else:
-    on_off_display = on_off_df.copy()
+    consensus_leader = (
+        player_impact_df
+        .sort_values(
+            ["consensus_rank", "ridge_apm"],
+            ascending=[True, False],
+        )
+        .iloc[0]
+    )
 
-    numeric_columns = [
-        "on_minutes",
-        "on_offensive_rating",
-        "on_defensive_rating",
-        "off_offensive_rating",
-        "off_defensive_rating",
-        "on_off_net_rating_swing",
+    ridge_leader = player_impact_df.loc[
+        player_impact_df["ridge_apm"].idxmax()
     ]
 
-    for column in numeric_columns:
-        on_off_display[column] = pd.to_numeric(
-            on_off_display[column]
-        ).astype(float)
+    on_off_leader = player_impact_df.loc[
+        player_impact_df["on_off_net_rating_swing"].idxmax()
+    ]
 
-    on_off_display[numeric_columns] = (
-        on_off_display[numeric_columns].round(2)
+    metric_column1, metric_column2, metric_column3, metric_column4 = (
+        st.columns(4)
     )
+
+    metric_column1.metric(
+        "Players shown",
+        len(player_impact_df),
+    )
+
+    metric_column2.metric(
+        "Consensus leader",
+        consensus_leader["full_name"],
+    )
+
+    metric_column3.metric(
+        "Ridge APM leader",
+        ridge_leader["full_name"],
+        f"{ridge_leader['ridge_apm']:+.2f}",
+    )
+
+    metric_column4.metric(
+        "On/off leader",
+        on_off_leader["full_name"],
+        f"{on_off_leader['on_off_net_rating_swing']:+.2f}",
+    )
+
+
+    impact_display = player_impact_df.copy()
+
+    display_numeric_columns = [
+        "minutes",
+        "possessions",
+        "raw_plus_minus",
+        "raw_net_rating",
+        "on_off_net_rating_swing",
+        "ridge_apm",
+        "coefficient_stability_std",
+        "sign_consistency",
+        "consensus_rank",
+    ]
+
+    impact_display[display_numeric_columns] = (
+        impact_display[display_numeric_columns].round(2)
+    )
+
     st.dataframe(
-        on_off_display[
+        impact_display[
             [
                 "full_name",
-                "on_minutes",
-                "on_offensive_rating",
-                "on_defensive_rating",
-                "off_offensive_rating",
-                "off_defensive_rating",
+                "minutes",
+                "possessions",
+                "raw_plus_minus",
+                "raw_net_rating",
                 "on_off_net_rating_swing",
+                "ridge_apm",
+                "coefficient_stability_std",
+                "sign_consistency",
+                "consensus_rank",
+                "lineup_context_flag",
+                "stability_flag",
             ]
         ].rename(
             columns={
                 "full_name": "Player",
-                "on_minutes": "On minutes",
-                "on_offensive_rating": "On offensive rating",
-                "on_defensive_rating": "On defensive rating",
-                "off_offensive_rating": "Off offensive rating",
-                "off_defensive_rating": "Off defensive rating",
-                "on_off_net_rating_swing": "Net-rating swing",
+                "minutes": "Minutes",
+                "possessions": "Possessions",
+                "raw_plus_minus": "Raw +/-",
+                "raw_net_rating": "Raw net rating",
+                "on_off_net_rating_swing": "On/off swing",
+                "ridge_apm": "Ridge APM",
+                "coefficient_stability_std": "Coefficient variation",
+                "sign_consistency": "Sign consistency",
+                "consensus_rank": "Consensus rank",
+                "lineup_context_flag": "Lineup context",
+                "stability_flag": "Stability",
             }
         ),
         hide_index=True,
         use_container_width=True,
     )
-    st.subheader("On/Off Net-Rating Swing")
 
-    impact_chart = on_off_display[
-        [
-            "full_name",
-            "on_off_net_rating_swing",
-        ]
-    ].rename(
-        columns={
-            "full_name": "Player",
-            "on_off_net_rating_swing": "Net-rating swing",
-        }
+
+    st.subheader("Impact Metric Comparison")
+
+    impact_chart_source = (
+        player_impact_df
+        .sort_values(
+            ["consensus_rank", "ridge_apm"],
+            ascending=[True, False],
+        )
+        .head(15)
+        .copy()
     )
 
-    chart = (
-        alt.Chart(impact_chart)
-        .mark_bar()
+    player_order = impact_chart_source["full_name"].tolist()
+
+    impact_chart_source = impact_chart_source[
+        [
+            "full_name",
+            "raw_net_rating",
+            "on_off_net_rating_swing",
+            "ridge_apm",
+        ]
+    ].melt(
+        id_vars="full_name",
+        var_name="metric",
+        value_name="rating",
+    )
+
+    impact_chart_source["metric"] = (
+        impact_chart_source["metric"].replace(
+            {
+                "raw_net_rating": "Raw net rating",
+                "on_off_net_rating_swing": "On/off swing",
+                "ridge_apm": "Ridge APM",
+            }
+        )
+    )
+
+    zero_line = (
+        alt.Chart(pd.DataFrame({"rating": [0]}))
+        .mark_rule(
+            color="#555555",
+            strokeWidth=1,
+        )
+        .encode(
+            x="rating:Q",
+        )
+    )
+
+    impact_points = (
+        alt.Chart(impact_chart_source)
+        .mark_point(
+            filled=True,
+            size=100,
+        )
         .encode(
             y=alt.Y(
-                "Player:N",
+                "full_name:N",
                 title=None,
-                sort="-x",
+                sort=player_order,
             ),
             x=alt.X(
-                "Net-rating swing:Q",
-                title="On/off net-rating swing",
+                "rating:Q",
+                title="Estimated points per 100 possessions",
             ),
-            color=alt.condition(
-                alt.datum["Net-rating swing"] >= 0,
-                alt.value("#2ca02c"),
-                alt.value("#d62728"),
+            color=alt.Color(
+                "metric:N",
+                title="Impact metric",
+                scale=alt.Scale(
+                    domain=[
+                        "Raw net rating",
+                        "On/off swing",
+                        "Ridge APM",
+                    ],
+                    range=[
+                        "#9467bd",
+                        "#ff7f0e",
+                        "#2ca02c",
+                    ],
+                ),
             ),
             tooltip=[
-                alt.Tooltip("Player:N"),
                 alt.Tooltip(
-                    "Net-rating swing:Q",
+                    "full_name:N",
+                    title="Player",
+                ),
+                alt.Tooltip(
+                    "metric:N",
+                    title="Metric",
+                ),
+                alt.Tooltip(
+                    "rating:Q",
+                    title="Rating",
                     format="+.2f",
                 ),
             ],
         )
     )
 
+    impact_chart = (
+        zero_line + impact_points
+    ).properties(
+        height=max(
+            350,
+            30 * len(player_order),
+        )
+    )
+
     st.altair_chart(
-        chart,
+        impact_chart,
         use_container_width=True,
     )
-    
+
+    st.caption(
+        "Ridge APM is team-specific and controls for teammates, "
+        "opponent team, period, and home-court context. Because opponent "
+        "player lineups are not stored, it is not full NBA RAPM."
+    )
+
+
 st.divider()
 
 st.header("Five-Player Lineup Performance")
@@ -1164,16 +1335,15 @@ with download_column1:
     )
 
 
-with download_column2:
     st.download_button(
-        label="Download player on/off",
-        data=on_off_df.to_csv(index=False),
-        file_name=(
-            f"{selected_abbreviation.lower()}_player_on_off.csv"
-        ),
-        mime="text/csv",
-        disabled=on_off_df.empty,
-    )
+    label="Download player impact",
+    data=player_impact_df.to_csv(index=False),
+    file_name=(
+        f"{selected_abbreviation.lower()}_player_impact.csv"
+    ),
+    mime="text/csv",
+    disabled=player_impact_df.empty,
+)
 
     st.download_button(
         label="Download lineup performance",

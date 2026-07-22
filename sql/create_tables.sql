@@ -10,6 +10,8 @@ DROP VIEW IF EXISTS vw_lineup_performance;
 DROP VIEW IF EXISTS vw_player_on_off;
 DROP VIEW IF EXISTS vw_player_shooting;
 DROP VIEW IF EXISTS vw_shot_zone_value;
+DROP VIEW IF EXISTS vw_player_impact;
+
 
 DROP TABLE IF EXISTS shot_expected_values;
 DROP TABLE IF EXISTS lineup_stint_players;
@@ -22,6 +24,7 @@ DROP TABLE IF EXISTS games;
 DROP TABLE IF EXISTS players;
 DROP TABLE IF EXISTS teams;
 DROP TABLE IF EXISTS data_sources;
+DROP TABLE IF EXISTS player_impact_metrics;
 
 SET FOREIGN_KEY_CHECKS = 1;
 
@@ -227,7 +230,126 @@ CREATE TABLE shot_expected_values (
     CONSTRAINT fk_xshot_shot FOREIGN KEY (game_id, event_number)
         REFERENCES shots(game_id, event_number) ON DELETE CASCADE
 );
+CREATE TABLE player_impact_metrics (
+    team_id BIGINT NOT NULL,
+    player_id BIGINT NOT NULL,
 
+    games INT NOT NULL,
+    minutes DECIMAL(12,4) NOT NULL,
+    stints INT NOT NULL,
+    possessions DECIMAL(12,4) NOT NULL,
+
+    points_for INT NOT NULL,
+    points_against INT NOT NULL,
+
+    raw_plus_minus DECIMAL(12,4) NOT NULL,
+    stint_plus_minus DECIMAL(12,4) NOT NULL,
+    plus_minus_per_game DECIMAL(12,4),
+    plus_minus_per_100_possessions DECIMAL(12,4),
+
+    raw_offensive_rating DECIMAL(12,4),
+    raw_defensive_rating DECIMAL(12,4),
+    raw_net_rating DECIMAL(12,4),
+
+    on_minutes DECIMAL(12,4),
+    on_possessions DECIMAL(12,4),
+    on_offensive_rating DECIMAL(12,4),
+    on_defensive_rating DECIMAL(12,4),
+    on_net_rating DECIMAL(12,4),
+
+    off_minutes DECIMAL(12,4),
+    off_possessions DECIMAL(12,4),
+    off_offensive_rating DECIMAL(12,4),
+    off_defensive_rating DECIMAL(12,4),
+    off_net_rating DECIMAL(12,4),
+
+    on_offensive_rating_swing DECIMAL(12,4),
+    on_defensive_rating_swing DECIMAL(12,4),
+    on_off_net_rating_swing DECIMAL(12,4),
+
+    ridge_apm DECIMAL(12,4),
+    fold_coefficient_mean DECIMAL(12,4),
+    coefficient_stability_std DECIMAL(12,4),
+    sign_consistency DECIMAL(8,4),
+    ridge_alpha DECIMAL(12,4),
+
+    raw_rank DECIMAL(8,2),
+    on_off_rank DECIMAL(8,2),
+    ridge_rank DECIMAL(8,2),
+    consensus_score DECIMAL(8,4),
+    consensus_rank DECIMAL(8,2),
+
+    raw_ridge_gap DECIMAL(12,4),
+    on_off_ridge_gap DECIMAL(12,4),
+
+    lineup_context_flag VARCHAR(50) NOT NULL,
+    stability_flag VARCHAR(20) NOT NULL,
+    high_across_metrics BOOLEAN NOT NULL,
+    meets_threshold BOOLEAN NOT NULL,
+
+    created_at TIMESTAMP
+        NOT NULL
+        DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (team_id, player_id),
+
+    CONSTRAINT fk_impact_team
+        FOREIGN KEY (team_id)
+        REFERENCES teams(team_id),
+
+    CONSTRAINT fk_impact_player
+        FOREIGN KEY (player_id)
+        REFERENCES players(player_id),
+
+    INDEX idx_impact_consensus (
+        team_id,
+        meets_threshold,
+        consensus_rank
+    ),
+
+    INDEX idx_impact_ridge (
+        team_id,
+        ridge_apm
+    )
+);
+CREATE OR REPLACE VIEW vw_player_impact AS
+SELECT
+    impact.team_id,
+    teams.abbreviation AS team_abbreviation,
+    impact.player_id,
+    players.full_name,
+
+    impact.games,
+    impact.minutes,
+    impact.stints,
+    impact.possessions,
+
+    impact.raw_plus_minus,
+    impact.raw_net_rating,
+    impact.on_off_net_rating_swing,
+    impact.ridge_apm,
+
+    impact.coefficient_stability_std,
+    impact.sign_consistency,
+
+    impact.raw_rank,
+    impact.on_off_rank,
+    impact.ridge_rank,
+    impact.consensus_score,
+    impact.consensus_rank,
+
+    impact.lineup_context_flag,
+    impact.stability_flag,
+    impact.high_across_metrics,
+    impact.meets_threshold
+
+FROM player_impact_metrics impact
+
+JOIN players
+    ON players.player_id = impact.player_id
+
+JOIN teams
+    ON teams.team_id = impact.team_id;
 CREATE OR REPLACE VIEW vw_player_shooting AS
 SELECT
     s.player_id,

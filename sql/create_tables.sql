@@ -11,9 +11,11 @@ DROP VIEW IF EXISTS vw_player_on_off;
 DROP VIEW IF EXISTS vw_player_shooting;
 DROP VIEW IF EXISTS vw_shot_zone_value;
 DROP VIEW IF EXISTS vw_player_impact;
+DROP VIEW IF EXISTS vw_lineup_rankings;
 
 
 DROP TABLE IF EXISTS shot_expected_values;
+DROP TABLE IF EXISTS lineup_analysis;
 DROP TABLE IF EXISTS lineup_stint_players;
 DROP TABLE IF EXISTS lineup_stints;
 DROP TABLE IF EXISTS play_by_play;
@@ -312,6 +314,105 @@ CREATE TABLE player_impact_metrics (
         ridge_apm
     )
 );
+
+-- Phase 4 production output. One row per stable five-player lineup and team.
+CREATE TABLE lineup_analysis (
+    team_id BIGINT NOT NULL,
+    team VARCHAR(5) NOT NULL,
+    team_name VARCHAR(100) NOT NULL,
+    lineup_key VARCHAR(120) NOT NULL,
+    player_names VARCHAR(1000) NOT NULL,
+
+    games_played INT NOT NULL,
+    stints_played INT NOT NULL,
+    minutes DECIMAL(16,4) NOT NULL,
+    possessions DECIMAL(16,4) NOT NULL,
+    points_for INT NOT NULL,
+    points_against INT NOT NULL,
+    offensive_rating DECIMAL(16,4),
+    defensive_rating DECIMAL(16,4),
+    net_rating DECIMAL(16,4),
+    expected_points_for DECIMAL(16,4),
+    expected_offensive_rating DECIMAL(16,4),
+    raw_plus_minus INT NOT NULL,
+
+    team_total_possessions DECIMAL(16,4) NOT NULL,
+    team_points_per_possession DECIMAL(16,6),
+    team_offensive_rating DECIMAL(16,4),
+    team_defensive_rating DECIMAL(16,4),
+    team_net_rating DECIMAL(16,4),
+    offensive_rating_vs_team DECIMAL(16,4),
+    defensive_rating_vs_team DECIMAL(16,4),
+    net_rating_vs_team DECIMAL(16,4),
+
+    sample_size_category VARCHAR(30) NOT NULL,
+    sample_size_usage VARCHAR(100) NOT NULL,
+    qualifies_for_default_ranking BOOLEAN NOT NULL,
+
+    shrinkage_k DECIMAL(16,4) NOT NULL,
+    shrinkage_weight DECIMAL(10,6) NOT NULL,
+    shrunk_offensive_rating DECIMAL(16,4),
+    shrunk_defensive_rating DECIMAL(16,4),
+    shrunk_net_rating DECIMAL(16,4),
+    shrunk_net_rating_vs_team DECIMAL(16,4),
+
+    bootstrap_samples INT NOT NULL,
+    bootstrap_seed INT NOT NULL,
+    bootstrap_valid_samples INT NOT NULL,
+    bootstrap_ci_eligible BOOLEAN NOT NULL,
+    raw_net_rating_ci_lower DECIMAL(16,4),
+    raw_net_rating_ci_upper DECIMAL(16,4),
+    shrunk_net_rating_ci_lower DECIMAL(16,4),
+    shrunk_net_rating_ci_upper DECIMAL(16,4),
+    shrunk_net_rating_ci_width DECIMAL(16,4),
+
+    lineup_player_impact DECIMAL(16,4) NOT NULL,
+    player_impact_players TINYINT NOT NULL,
+    qualified_player_impacts TINYINT NOT NULL,
+    player_impact_ridge_alpha DECIMAL(16,4) NOT NULL,
+    all_player_impacts_qualified BOOLEAN NOT NULL,
+    player_impact_projected_net_rating DECIMAL(16,4),
+    projection_history_weight DECIMAL(10,6) NOT NULL,
+    projected_lineup_rating DECIMAL(16,4),
+    projected_lineup_rating_vs_team DECIMAL(16,4),
+    history_player_projection_gap DECIMAL(16,4),
+
+    production_rating_method VARCHAR(50) NOT NULL,
+    production_rating DECIMAL(16,4),
+    production_rating_vs_team DECIMAL(16,4),
+    production_ranking_eligible BOOLEAN NOT NULL,
+    production_rank_team INT,
+
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (team_id, lineup_key),
+
+    CONSTRAINT fk_lineup_analysis_team
+        FOREIGN KEY (team_id)
+        REFERENCES teams(team_id),
+
+    INDEX idx_lineup_production_rank (
+        team_id,
+        production_ranking_eligible,
+        production_rank_team
+    ),
+
+    INDEX idx_lineup_production_rating (
+        team_id,
+        production_rating
+    ),
+
+    INDEX idx_lineup_possessions (
+        team_id,
+        possessions
+    ),
+
+    INDEX idx_lineup_sample_size (
+        team_id,
+        sample_size_category
+    )
+);
+
 CREATE OR REPLACE VIEW vw_player_impact AS
 SELECT
     impact.team_id,
@@ -350,6 +451,37 @@ JOIN players
 
 JOIN teams
     ON teams.team_id = impact.team_id;
+
+CREATE OR REPLACE VIEW vw_lineup_rankings AS
+SELECT
+    analysis.team_id,
+    analysis.team AS team_abbreviation,
+    analysis.production_rank_team,
+    analysis.lineup_key,
+    analysis.player_names,
+    analysis.games_played,
+    analysis.stints_played,
+    analysis.minutes,
+    analysis.possessions,
+    analysis.points_for,
+    analysis.points_against,
+    analysis.raw_plus_minus,
+    analysis.offensive_rating,
+    analysis.defensive_rating,
+    analysis.net_rating AS raw_net_rating,
+    analysis.expected_offensive_rating,
+    analysis.production_rating_method,
+    analysis.production_rating,
+    analysis.production_rating_vs_team,
+    analysis.shrunk_net_rating_ci_lower AS production_ci_lower,
+    analysis.shrunk_net_rating_ci_upper AS production_ci_upper,
+    analysis.lineup_player_impact,
+    analysis.player_impact_projected_net_rating,
+    analysis.projected_lineup_rating,
+    analysis.sample_size_category
+FROM lineup_analysis analysis
+WHERE analysis.production_ranking_eligible = TRUE;
+
 CREATE OR REPLACE VIEW vw_player_shooting AS
 SELECT
     s.player_id,

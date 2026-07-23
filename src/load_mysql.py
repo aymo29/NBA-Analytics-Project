@@ -20,6 +20,67 @@ from config import (
 
 SCHEMA_PATH = SQL_DIR / "create_tables.sql"
 
+LINEUP_ANALYSIS_COLUMNS = [
+    "team_id",
+    "team",
+    "team_name",
+    "lineup_key",
+    "player_names",
+    "games_played",
+    "stints_played",
+    "minutes",
+    "possessions",
+    "points_for",
+    "points_against",
+    "offensive_rating",
+    "defensive_rating",
+    "net_rating",
+    "expected_points_for",
+    "expected_offensive_rating",
+    "raw_plus_minus",
+    "team_total_possessions",
+    "team_points_per_possession",
+    "team_offensive_rating",
+    "team_defensive_rating",
+    "team_net_rating",
+    "offensive_rating_vs_team",
+    "defensive_rating_vs_team",
+    "net_rating_vs_team",
+    "sample_size_category",
+    "sample_size_usage",
+    "qualifies_for_default_ranking",
+    "shrinkage_k",
+    "shrinkage_weight",
+    "shrunk_offensive_rating",
+    "shrunk_defensive_rating",
+    "shrunk_net_rating",
+    "shrunk_net_rating_vs_team",
+    "bootstrap_samples",
+    "bootstrap_seed",
+    "bootstrap_valid_samples",
+    "bootstrap_ci_eligible",
+    "raw_net_rating_ci_lower",
+    "raw_net_rating_ci_upper",
+    "shrunk_net_rating_ci_lower",
+    "shrunk_net_rating_ci_upper",
+    "shrunk_net_rating_ci_width",
+    "lineup_player_impact",
+    "player_impact_players",
+    "qualified_player_impacts",
+    "player_impact_ridge_alpha",
+    "all_player_impacts_qualified",
+    "player_impact_projected_net_rating",
+    "projection_history_weight",
+    "projected_lineup_rating",
+    "projected_lineup_rating_vs_team",
+    "history_player_projection_gap",
+    "production_rating_method",
+    "production_rating",
+    "production_rating_vs_team",
+    "production_ranking_eligible",
+    "production_rank_team",
+]
+
 
 def connect_without_database():
     """Connect to MySQL before selecting a database."""
@@ -181,6 +242,108 @@ def read_processed_csv(
     )
 
 
+def validate_lineup_analysis(
+    lineup_analysis: pd.DataFrame,
+) -> pd.DataFrame:
+    """Validate the Phase 4 production dataset before database insertion."""
+    if lineup_analysis.empty:
+        return lineup_analysis
+
+    missing_columns = [
+        column
+        for column in LINEUP_ANALYSIS_COLUMNS
+        if column not in lineup_analysis.columns
+    ]
+    if missing_columns:
+        raise RuntimeError(
+            "lineup_analysis.csv is missing columns: "
+            f"{missing_columns}"
+        )
+
+    lineup_analysis = lineup_analysis.copy()
+    boolean_columns = [
+        "qualifies_for_default_ranking",
+        "bootstrap_ci_eligible",
+        "all_player_impacts_qualified",
+        "production_ranking_eligible",
+    ]
+    for column in boolean_columns:
+        if lineup_analysis[column].dtype != bool:
+            normalized = (
+                lineup_analysis[column]
+                .astype(str)
+                .str.strip()
+                .str.lower()
+            )
+            invalid = ~normalized.isin(["true", "false"])
+            if invalid.any():
+                raise RuntimeError(
+                    f"{column} contains values other than True or False."
+                )
+            lineup_analysis[column] = normalized.eq("true")
+
+    duplicate_lineups = lineup_analysis.duplicated(
+        subset=["team_id", "lineup_key"],
+        keep=False,
+    )
+    if duplicate_lineups.any():
+        raise RuntimeError(
+            "lineup_analysis.csv contains duplicate team/lineup identities."
+        )
+
+    if (lineup_analysis["player_impact_players"] != 5).any():
+        raise RuntimeError(
+            "Every lineup_analysis row must contain five player impacts."
+        )
+
+    invalid_method = (
+        lineup_analysis["production_rating_method"]
+        != "team_shrunk_net_rating"
+    )
+    if invalid_method.any():
+        raise RuntimeError(
+            "The production rating method must be team_shrunk_net_rating."
+        )
+
+    rating_difference = (
+        pd.to_numeric(
+            lineup_analysis["production_rating"],
+            errors="coerce",
+        )
+        - pd.to_numeric(
+            lineup_analysis["shrunk_net_rating"],
+            errors="coerce",
+        )
+    ).abs()
+    if (rating_difference > 0.001).any():
+        raise RuntimeError(
+            "Production ratings disagree with shrunk net ratings."
+        )
+
+    expected_ranking_eligibility = (
+        pd.to_numeric(
+            lineup_analysis["possessions"],
+            errors="coerce",
+        )
+        >= 100
+    )
+    if not expected_ranking_eligibility.equals(
+        lineup_analysis["production_ranking_eligible"]
+    ):
+        raise RuntimeError(
+            "Production ranking eligibility must match the 100-possession "
+            "threshold."
+        )
+
+    eligible = lineup_analysis["production_ranking_eligible"]
+    if lineup_analysis.loc[eligible, "production_rank_team"].isna().any():
+        raise RuntimeError("An eligible lineup is missing its production rank.")
+    if lineup_analysis.loc[~eligible, "production_rank_team"].notna().any():
+        raise RuntimeError("An ineligible lineup has a production rank.")
+
+    return lineup_analysis
+
+
 def load_data(connection) -> None:
     """Load all project tables into MySQL."""
 
@@ -244,6 +407,14 @@ def load_data(connection) -> None:
     player_impact = read_processed_csv(
         "player_impact_metrics.csv",
         required=False,
+    )
+
+    lineup_analysis = read_processed_csv(
+        "lineup_analysis.csv",
+        required=False,
+    )
+    lineup_analysis = validate_lineup_analysis(
+        lineup_analysis
     )
 
     game_frames = [
@@ -520,6 +691,14 @@ def load_data(connection) -> None:
                 ],
             )
 
+        if not lineup_analysis.empty:
+            insert_dataframe(
+                cursor,
+                "lineup_analysis",
+                lineup_analysis,
+                LINEUP_ANALYSIS_COLUMNS,
+            )
+
         # Fill expected-shot fields after both the
         # stints and expected-shot records exist.
         cursor.execute(
@@ -614,6 +793,7 @@ def print_counts(connection) -> None:
         "lineup_stint_players",
         "shot_expected_values",
         "player_impact_metrics",
+        "lineup_analysis",
     ]
 
     try:

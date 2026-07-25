@@ -1107,6 +1107,15 @@ def main() -> None:
             datasets["teams"],
         )
     )
+    pair_metrics_output_path = (
+    PROCESSED_DATA_DIR
+    / "teammate_pair_metrics.csv"
+)
+
+    pair_metrics.to_csv(
+        pair_metrics_output_path,
+        index=False,
+    )
 
     print(
         "Calculating player lineup context..."
@@ -1153,6 +1162,10 @@ def main() -> None:
         "Regression-ready stints: "
         f"{len(identities):,}"
     )
+    print(
+    f"Saved teammate-pair metrics: "
+    f"{pair_metrics_output_path}"
+)
 
 
 if __name__ == "__main__":

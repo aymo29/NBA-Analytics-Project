@@ -4,6 +4,7 @@ from getpass import getpass
 import os
 
 import mysql.connector
+import numpy as np
 import pandas as pd
 from mysql.connector import Error
 
@@ -81,6 +82,136 @@ LINEUP_ANALYSIS_COLUMNS = [
     "production_rank_team",
 ]
 
+PLAYER_OPTIMIZATION_COLUMNS = [
+    "team_id",
+    "player_id",
+    "team_abbreviation",
+    "full_name",
+    "position",
+    "position_group",
+    "games",
+    "starts",
+    "minutes",
+    "days_since_last_appearance",
+    "impact_possessions",
+    "on_off_net_rating_swing",
+    "ridge_apm",
+    "sign_consistency",
+    "impact_meets_threshold",
+    "impact_data_available",
+    "impact_reliability",
+    "three_point_percentage",
+    "three_point_attempts_per_36",
+    "shrunk_three_point_percentage",
+    "shooting_over_expected_per_100_attempts",
+    "assist_to_turnover_ratio",
+    "turnover_rate_proxy",
+    "offensive_impact_projection",
+    "defensive_impact_projection",
+    "is_guard",
+    "is_wing",
+    "is_big",
+    "is_eligible_for_optimization",
+    "is_available",
+    "data_driven_ball_handler_candidate",
+    "is_primary_ball_handler",
+    "is_capable_shooter",
+    "ball_handler_score",
+    "spacing_score",
+    "turnover_risk_score",
+    "projected_offense_score",
+    "projected_defense_score",
+]
+
+LINEUP_SCENARIO_COLUMNS = [
+    "team_id",
+    "team_abbreviation",
+    "lineup_key",
+    "player_ids",
+    "player_names",
+    "position_groups",
+    "player_1_id",
+    "player_2_id",
+    "player_3_id",
+    "player_4_id",
+    "player_5_id",
+    "primary_ball_handler_count",
+    "capable_shooter_count",
+    "guard_count",
+    "wing_count",
+    "big_count",
+    "meets_core_constraints",
+    "core_constraint_status",
+    "projected_offense_score",
+    "projected_defense_score",
+    "spacing_score",
+    "turnover_risk_score",
+    "lineup_ridge_apm",
+    "mean_impact_reliability",
+    "player_impact_projected_net_rating",
+    "player_impact_projection_vs_team",
+    "historical_possessions",
+    "historical_shrunk_net_rating",
+    "historical_production_rating_vs_team",
+    "historically_observed",
+    "historical_confidence",
+    "historical_lineup_evidence",
+    "historical_evidence_reliability",
+    "historical_reliability_adjusted_evidence",
+    "pair_chemistry_score",
+    "pair_evidence_reliability",
+    "pair_coverage",
+    "reliable_pair_count",
+    "established_pair_count",
+    "scenario",
+    "scenario_constraint_status",
+    "meets_scenario_constraints",
+    "weighted_z_score",
+    "base_score_contribution",
+    "historical_evidence_contribution",
+    "pair_chemistry_contribution",
+    "evidence_adjusted_score",
+    "offense_weight",
+    "defense_weight",
+    "spacing_weight",
+    "turnover_weight",
+    "constraints_applied",
+    "lineup_score",
+    "scenario_rank",
+]
+
+LINEUP_BLEND_WEIGHT_COLUMNS = [
+    "feature",
+    "weight_name",
+    "learned_weight",
+    "bootstrap_mean",
+    "bootstrap_std",
+    "bootstrap_ci_lower",
+    "bootstrap_ci_upper",
+    "bootstrap_samples",
+]
+
+LINEUP_OPTIMIZATION_VALIDATION_COLUMNS = [
+    "team_abbreviation",
+    "scenario",
+    "method",
+    "evaluation_scope",
+    "lineups",
+    "coverage",
+    "future_possessions",
+    "correlation",
+    "weighted_correlation",
+    "ranking_stability",
+]
+
+OPTIMIZATION_SCENARIOS = {
+    "balanced",
+    "offensive",
+    "defensive",
+    "closing",
+    "small_ball",
+}
+
 
 def connect_without_database():
     """Connect to MySQL before selecting a database."""
@@ -144,11 +275,17 @@ def insert_dataframe(
     table: str,
     frame: pd.DataFrame,
     columns: list[str],
+    batch_size: int = 1000,
 ) -> None:
-    """Insert a DataFrame into a MySQL table."""
+    """Insert a DataFrame into MySQL in bounded batches."""
 
     if frame.empty:
         return
+
+    if batch_size <= 0:
+        raise ValueError(
+            "batch_size must be positive."
+        )
 
     missing_columns = [
         column
@@ -174,21 +311,33 @@ def insert_dataframe(
         f"VALUES ({placeholders})"
     )
 
-    rows = [
-        tuple(
-            convert_value(value)
-            for value in row
-        )
-        for row in frame[columns].itertuples(
-            index=False,
-            name=None,
-        )
-    ]
+    batch = []
 
-    cursor.executemany(
-        query,
-        rows,
-    )
+    for row in frame[
+        columns
+    ].itertuples(
+        index=False,
+        name=None,
+    ):
+        batch.append(
+            tuple(
+                convert_value(value)
+                for value in row
+            )
+        )
+
+        if len(batch) >= batch_size:
+            cursor.executemany(
+                query,
+                batch,
+            )
+            batch.clear()
+
+    if batch:
+        cursor.executemany(
+            query,
+            batch,
+        )
 
 
 def read_raw_csv(
@@ -344,6 +493,526 @@ def validate_lineup_analysis(
     return lineup_analysis
 
 
+def require_frame_columns(
+    frame: pd.DataFrame,
+    columns: list[str],
+    dataset_name: str,
+) -> None:
+    """Require the database-facing columns for one processed dataset."""
+    missing_columns = [
+        column
+        for column in columns
+        if column not in frame.columns
+    ]
+
+    if missing_columns:
+        raise RuntimeError(
+            f"{dataset_name} is missing columns: "
+            f"{missing_columns}"
+        )
+
+
+def normalize_boolean_columns(
+    frame: pd.DataFrame,
+    columns: list[str],
+    dataset_name: str,
+) -> pd.DataFrame:
+    """Normalize strict True/False columns before MySQL insertion."""
+    frame = frame.copy()
+
+    for column in columns:
+        if frame[column].dtype == bool:
+            continue
+
+        normalized = (
+            frame[column]
+            .astype(str)
+            .str.strip()
+            .str.lower()
+        )
+
+        invalid = ~normalized.isin(
+            ["true", "false"]
+        )
+
+        if invalid.any():
+            invalid_values = sorted(
+                frame.loc[
+                    invalid,
+                    column,
+                ]
+                .astype(str)
+                .unique()
+                .tolist()
+            )
+            raise RuntimeError(
+                f"{dataset_name} column "
+                f"{column} contains invalid "
+                f"boolean values: "
+                f"{invalid_values}"
+            )
+
+        frame[column] = normalized.eq(
+            "true"
+        )
+
+    return frame
+
+
+def validate_player_optimization_features(
+    features: pd.DataFrame,
+) -> pd.DataFrame:
+    """Validate the Phase 5 player pool before database insertion."""
+    if features.empty:
+        return features
+
+    require_frame_columns(
+        features,
+        PLAYER_OPTIMIZATION_COLUMNS,
+        "player_optimization_features.csv",
+    )
+
+    boolean_columns = [
+        "impact_meets_threshold",
+        "impact_data_available",
+        "is_guard",
+        "is_wing",
+        "is_big",
+        "is_eligible_for_optimization",
+        "is_available",
+        "data_driven_ball_handler_candidate",
+        "is_primary_ball_handler",
+        "is_capable_shooter",
+    ]
+
+    features = normalize_boolean_columns(
+        features,
+        boolean_columns,
+        "player_optimization_features.csv",
+    )
+
+    if features.duplicated(
+        ["team_id", "player_id"]
+    ).any():
+        raise RuntimeError(
+            "player_optimization_features.csv "
+            "contains duplicate team-player rows."
+        )
+
+    position_tokens = (
+        features["position_group"]
+        .astype(str)
+        .str.split("-")
+    )
+
+    expected_guard = position_tokens.map(
+        lambda values: "G" in values
+    )
+    expected_wing = position_tokens.map(
+        lambda values: "F" in values
+    )
+    expected_big = position_tokens.map(
+        lambda values: "C" in values
+    )
+
+    invalid_position_flags = (
+        features["is_guard"].ne(
+            expected_guard
+        )
+        | features["is_wing"].ne(
+            expected_wing
+        )
+        | features["is_big"].ne(
+            expected_big
+        )
+    )
+
+    if invalid_position_flags.any():
+        raise RuntimeError(
+            "Optimization position flags "
+            "do not match position_group."
+        )
+
+    eligible = features[
+        "is_eligible_for_optimization"
+    ]
+
+    if features.loc[
+        eligible,
+        [
+            "ball_handler_score",
+            "spacing_score",
+            "turnover_risk_score",
+            "projected_offense_score",
+            "projected_defense_score",
+        ],
+    ].isna().any().any():
+        raise RuntimeError(
+            "Eligible optimization players "
+            "cannot have missing component scores."
+        )
+
+    return features
+
+
+def validate_lineup_scenario_scores(
+    scores: pd.DataFrame,
+) -> pd.DataFrame:
+    """Validate all Phase 5 lineup-scenario score rows."""
+    if scores.empty:
+        return scores
+
+    require_frame_columns(
+        scores,
+        LINEUP_SCENARIO_COLUMNS,
+        "lineup_scenario_scores.csv",
+    )
+
+    scores = normalize_boolean_columns(
+        scores,
+        [
+            "meets_core_constraints",
+            "historically_observed",
+            "meets_scenario_constraints",
+        ],
+        "lineup_scenario_scores.csv",
+    )
+
+    if scores.duplicated(
+        ["team_id", "lineup_key", "scenario"]
+    ).any():
+        raise RuntimeError(
+            "lineup_scenario_scores.csv "
+            "contains duplicate scenario keys."
+        )
+
+    scenarios = set(
+        scores["scenario"]
+        .dropna()
+        .astype(str)
+        .unique()
+    )
+
+    if scenarios != OPTIMIZATION_SCENARIOS:
+        raise RuntimeError(
+            "lineup_scenario_scores.csv "
+            "contains an unexpected scenario set: "
+            f"{sorted(scenarios)}"
+        )
+
+    player_columns = [
+        "player_1_id",
+        "player_2_id",
+        "player_3_id",
+        "player_4_id",
+        "player_5_id",
+    ]
+
+    distinct_player_counts = scores[
+        player_columns
+    ].nunique(axis=1)
+
+    if not distinct_player_counts.eq(5).all():
+        raise RuntimeError(
+            "Every scenario score row must "
+            "contain five distinct players."
+        )
+
+    scenario_weight_sum = scores[
+        [
+            "offense_weight",
+            "defense_weight",
+            "spacing_weight",
+            "turnover_weight",
+        ]
+    ].sum(axis=1)
+
+    if not np.allclose(
+        scenario_weight_sum,
+        1.0,
+        atol=0.000001,
+    ):
+        raise RuntimeError(
+            "Scenario component weights "
+            "must sum to one."
+        )
+
+    valid = scores[
+        "meets_scenario_constraints"
+    ]
+
+    if scores.loc[
+        valid,
+        ["lineup_score", "scenario_rank"],
+    ].isna().any().any():
+        raise RuntimeError(
+            "Valid scenario rows must "
+            "have a score and rank."
+        )
+
+    if scores.loc[
+        ~valid,
+        "scenario_rank",
+    ].notna().any():
+        raise RuntimeError(
+            "Invalid scenario rows cannot "
+            "have a scenario rank."
+        )
+
+    if not scores.loc[
+        valid,
+        "lineup_score",
+    ].between(0.0, 100.0).all():
+        raise RuntimeError(
+            "Valid lineup scores must "
+            "fall between zero and 100."
+        )
+
+    duplicate_ranks = scores.loc[
+        valid
+    ].duplicated(
+        [
+            "team_id",
+            "scenario",
+            "scenario_rank",
+        ]
+    )
+
+    if duplicate_ranks.any():
+        raise RuntimeError(
+            "Scenario ranks must be unique "
+            "within each team and scenario."
+        )
+
+    return scores
+
+
+def validate_lineup_recommendations(
+    recommendations: pd.DataFrame,
+    scores: pd.DataFrame,
+) -> pd.DataFrame:
+    """Validate the materialized top-ten recommendation output."""
+    if recommendations.empty:
+        return recommendations
+
+    require_frame_columns(
+        recommendations,
+        LINEUP_SCENARIO_COLUMNS,
+        "lineup_recommendations.csv",
+    )
+
+    recommendations = (
+        normalize_boolean_columns(
+            recommendations,
+            [
+                "meets_core_constraints",
+                "historically_observed",
+                "meets_scenario_constraints",
+            ],
+            "lineup_recommendations.csv",
+        )
+    )
+
+    if recommendations.duplicated(
+        ["team_id", "lineup_key", "scenario"]
+    ).any():
+        raise RuntimeError(
+            "lineup_recommendations.csv "
+            "contains duplicate lineup-scenario rows."
+        )
+
+    if not recommendations[
+        "meets_scenario_constraints"
+    ].all():
+        raise RuntimeError(
+            "Every recommendation must "
+            "satisfy its scenario constraints."
+        )
+
+    group_sizes = recommendations.groupby(
+        ["team_id", "scenario"]
+    ).size()
+
+    if not group_sizes.eq(10).all():
+        raise RuntimeError(
+            "Every team-scenario recommendation "
+            "group must contain exactly 10 rows."
+        )
+
+    expected_ranks = set(
+        range(1, 11)
+    )
+
+    for _, group in recommendations.groupby(
+        ["team_id", "scenario"]
+    ):
+        actual_ranks = set(
+            pd.to_numeric(
+                group["scenario_rank"],
+                errors="raise",
+            ).astype(int)
+        )
+
+        if actual_ranks != expected_ranks:
+            raise RuntimeError(
+                "Recommendation ranks must "
+                "contain each integer from 1 to 10."
+            )
+
+    if not scores.empty:
+        score_keys = pd.MultiIndex.from_frame(
+            scores[
+                ["team_id", "lineup_key", "scenario"]
+            ]
+        )
+        recommendation_keys = (
+            pd.MultiIndex.from_frame(
+                recommendations[
+                    [
+                        "team_id",
+                        "lineup_key",
+                        "scenario",
+                    ]
+                ]
+            )
+        )
+
+        if not recommendation_keys.isin(
+            score_keys
+        ).all():
+            raise RuntimeError(
+                "Every recommendation must "
+                "exist in lineup_scenario_scores.csv."
+            )
+
+    return recommendations
+
+
+def validate_lineup_blend_weights(
+    weights: pd.DataFrame,
+) -> pd.DataFrame:
+    """Validate the three learned production blend weights."""
+    if weights.empty:
+        return weights
+
+    require_frame_columns(
+        weights,
+        LINEUP_BLEND_WEIGHT_COLUMNS,
+        "lineup_blend_learned_weights.csv",
+    )
+
+    expected_names = {
+        "base_weight",
+        "history_weight",
+        "pair_weight",
+    }
+
+    actual_names = set(
+        weights["weight_name"]
+        .astype(str)
+        .unique()
+    )
+
+    if actual_names != expected_names:
+        raise RuntimeError(
+            "Learned blend weights must "
+            f"contain {sorted(expected_names)}."
+        )
+
+    if weights["feature"].duplicated().any():
+        raise RuntimeError(
+            "Learned blend feature names "
+            "must be unique."
+        )
+
+    if not weights[
+        "learned_weight"
+    ].between(0.0, 1.0).all():
+        raise RuntimeError(
+            "Learned blend weights must "
+            "fall between zero and one."
+        )
+
+    if not np.isclose(
+        weights["learned_weight"].sum(),
+        1.0,
+        atol=0.000001,
+    ):
+        raise RuntimeError(
+            "Learned blend weights "
+            "must sum to one."
+        )
+
+    if (
+        weights["bootstrap_ci_lower"]
+        > weights["bootstrap_ci_upper"]
+    ).any():
+        raise RuntimeError(
+            "A learned weight has "
+            "an inverted bootstrap interval."
+        )
+
+    return weights
+
+
+def validate_optimization_metrics(
+    metrics: pd.DataFrame,
+) -> pd.DataFrame:
+    """Validate the chronological Phase 5 evaluation metrics."""
+    if metrics.empty:
+        return metrics
+
+    require_frame_columns(
+        metrics,
+        LINEUP_OPTIMIZATION_VALIDATION_COLUMNS,
+        "lineup_optimization_validation_metrics.csv",
+    )
+
+    key_columns = [
+        "team_abbreviation",
+        "scenario",
+        "method",
+        "evaluation_scope",
+    ]
+
+    if metrics.duplicated(
+        key_columns
+    ).any():
+        raise RuntimeError(
+            "Optimization validation metric "
+            "keys must be unique."
+        )
+
+    if not metrics["coverage"].between(
+        0.0,
+        1.0,
+    ).all():
+        raise RuntimeError(
+            "Optimization validation coverage "
+            "must fall between zero and one."
+        )
+
+    for column in [
+        "correlation",
+        "weighted_correlation",
+        "ranking_stability",
+    ]:
+        nonmissing = metrics[
+            column
+        ].dropna()
+
+        if not nonmissing.between(
+            -1.0,
+            1.0,
+        ).all():
+            raise RuntimeError(
+                f"{column} must fall "
+                "between -1 and 1."
+            )
+
+    return metrics
+
+
 def load_data(connection) -> None:
     """Load all project tables into MySQL."""
 
@@ -415,6 +1084,71 @@ def load_data(connection) -> None:
     )
     lineup_analysis = validate_lineup_analysis(
         lineup_analysis
+    )
+
+    player_optimization_features = (
+        read_processed_csv(
+            "player_optimization_features.csv",
+            required=False,
+        )
+    )
+    player_optimization_features = (
+        validate_player_optimization_features(
+            player_optimization_features
+        )
+    )
+
+    lineup_scenario_scores = (
+        read_processed_csv(
+            "lineup_scenario_scores.csv",
+            required=False,
+            dtype={"lineup_key": str},
+            low_memory=False,
+        )
+    )
+    lineup_scenario_scores = (
+        validate_lineup_scenario_scores(
+            lineup_scenario_scores
+        )
+    )
+
+    lineup_recommendations = (
+        read_processed_csv(
+            "lineup_recommendations.csv",
+            required=False,
+            dtype={"lineup_key": str},
+            low_memory=False,
+        )
+    )
+    lineup_recommendations = (
+        validate_lineup_recommendations(
+            lineup_recommendations,
+            lineup_scenario_scores,
+        )
+    )
+
+    lineup_blend_weights = (
+        read_processed_csv(
+            "lineup_blend_learned_weights.csv",
+            required=False,
+        )
+    )
+    lineup_blend_weights = (
+        validate_lineup_blend_weights(
+            lineup_blend_weights
+        )
+    )
+
+    lineup_optimization_metrics = (
+        read_processed_csv(
+            "lineup_optimization_validation_metrics.csv",
+            required=False,
+        )
+    )
+    lineup_optimization_metrics = (
+        validate_optimization_metrics(
+            lineup_optimization_metrics
+        )
     )
 
     game_frames = [
@@ -699,6 +1433,46 @@ def load_data(connection) -> None:
                 LINEUP_ANALYSIS_COLUMNS,
             )
 
+        if not player_optimization_features.empty:
+            insert_dataframe(
+                cursor,
+                "player_optimization_features",
+                player_optimization_features,
+                PLAYER_OPTIMIZATION_COLUMNS,
+            )
+
+        if not lineup_scenario_scores.empty:
+            insert_dataframe(
+                cursor,
+                "lineup_scenario_scores",
+                lineup_scenario_scores,
+                LINEUP_SCENARIO_COLUMNS,
+            )
+
+        if not lineup_recommendations.empty:
+            insert_dataframe(
+                cursor,
+                "lineup_recommendations",
+                lineup_recommendations,
+                LINEUP_SCENARIO_COLUMNS,
+            )
+
+        if not lineup_blend_weights.empty:
+            insert_dataframe(
+                cursor,
+                "lineup_blend_learned_weights",
+                lineup_blend_weights,
+                LINEUP_BLEND_WEIGHT_COLUMNS,
+            )
+
+        if not lineup_optimization_metrics.empty:
+            insert_dataframe(
+                cursor,
+                "lineup_optimization_validation_metrics",
+                lineup_optimization_metrics,
+                LINEUP_OPTIMIZATION_VALIDATION_COLUMNS,
+            )
+
         # Fill expected-shot fields after both the
         # stints and expected-shot records exist.
         cursor.execute(
@@ -794,6 +1568,11 @@ def print_counts(connection) -> None:
         "shot_expected_values",
         "player_impact_metrics",
         "lineup_analysis",
+        "player_optimization_features",
+        "lineup_scenario_scores",
+        "lineup_recommendations",
+        "lineup_blend_learned_weights",
+        "lineup_optimization_validation_metrics",
     ]
 
     try:

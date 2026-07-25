@@ -10,6 +10,11 @@ The project supports:
 - Five-player lineup analysis
 - Teammate-pair analysis
 - Team-specific ridge adjusted plus-minus
+- Empirical-Bayes lineup shrinkage and confidence intervals
+- Constraint-based lineup recommendations for five game scenarios
+- Reliability-weighted historical and teammate-pair evidence
+- Chronological optimization validation
+- Positive-Ridge learning of production blend weights
 - MySQL reporting views
 - An interactive Streamlit dashboard
 
@@ -28,6 +33,12 @@ The project supports:
 | Lineup-stint players | 24,860 |
 | Shot expected values | 15,259 |
 | Player-impact records | 37 |
+| Historical lineup-analysis records | 1,142 |
+| Player optimization features | 37 |
+| Scenario-scored lineups | 26,410 |
+| Top lineup recommendations | 100 |
+| Learned blend weights | 3 |
+| Optimization validation metrics | 64 |
 
 Every reconstructed lineup stint contains exactly five players.
 
@@ -64,6 +75,16 @@ The database records data provenance in the `data_sources` table. Each game also
 - Which teammate pairs performed best together?
 - How stable are lineup results at different possession thresholds?
 
+### Lineup optimization
+
+- Which available five-player units satisfy required roster roles?
+- Which lineups best fit balanced, offensive, defensive, closing, and
+  small-ball situations?
+- How should player projections, lineup history, and teammate-pair chemistry
+  be combined?
+- Do recommended lineup rankings remain useful in future games?
+- How sensitive are the recommendations to the blend weights?
+
 ## Database tables
 
 | Table | Purpose |
@@ -80,6 +101,12 @@ The database records data provenance in the `data_sources` table. Each game also
 | `lineup_stint_players` | Players assigned to each lineup stint |
 | `shot_expected_values` | Model-estimated shot probabilities and values |
 | `player_impact_metrics` | Combined raw, on/off, ridge, and stability metrics |
+| `lineup_analysis` | Phase 4 lineup ratings, shrinkage, intervals, and production ranks |
+| `player_optimization_features` | Availability, roles, positions, and player projections |
+| `lineup_scenario_scores` | Every core-qualified lineup scored for each scenario |
+| `lineup_recommendations` | Materialized top-ten recommendations by team and scenario |
+| `lineup_blend_learned_weights` | Frozen learned blend weights and bootstrap intervals |
+| `lineup_optimization_validation_metrics` | Chronological final-holdout results |
 
 ## Analysis views
 
@@ -91,10 +118,15 @@ The database records data provenance in the `data_sources` table. Each game also
 | `vw_player_raw_plus_minus` | Official cumulative and rate-based raw plus-minus |
 | `vw_player_on_off` | On-court, off-court, and net-rating swing |
 | `vw_player_impact` | Combined Phase 3 player-impact results |
+| `vw_lineup_rankings` | Phase 4 production-ranked historical lineups |
+| `vw_available_optimization_players` | Current eligible player pools and roles |
+| `vw_lineup_recommendations` | Top-ten recommendations and their evidence |
+| `vw_lineup_validation_summary` | Reliable-future chronological validation results |
 
 ## Expected-shot model
 
-`src/cleaning/build_expected_shots.py` trains a logistic-regression model using:
+`src/cleaning/build_expected_shots.py` trains the selected location-based
+Random Forest model using:
 
 - Shot distance
 - Horizontal and vertical court coordinates
@@ -103,6 +135,9 @@ The database records data provenance in the `data_sources` table. Each game also
 - Shot action type
 
 Player identity is excluded from the model. This allows actual shooting results to be compared with the difficulty and location of each player’s attempts.
+
+The production model was selected after a chronological comparison with
+logistic regression and XGBoost.
 
 ## Lineup reconstruction
 
@@ -312,7 +347,318 @@ data/processed/player_impact_metrics.csv
 data/processed/player_impact_comparison.png
 ```
 
-## Build the complete database
+## Phase 4: Historical lineup analysis
+
+`src/modeling/build_lineup_analysis.py` aggregates the reconstructed stints
+into stable five-player lineup identities. Raw lineup ratings remain
+available, but production rankings account for the extreme uncertainty in
+small samples.
+
+### Sample-size treatment
+
+The historical dataset contains **1,142** five-player lineups. Only **16**
+lineups reached the default 100-possession production-ranking threshold:
+
+| Team | Ranked lineups |
+|---|---:|
+| HOU | 9 |
+| OKC | 7 |
+
+The Phase 4 model applies empirical-Bayes shrinkage toward each team's
+baseline:
+
+\[
+\text{Shrunk Rating}
+=
+\frac{n}{n+k}
+\left(\text{Raw Rating}\right)
++
+\frac{k}{n+k}
+\left(\text{Team Rating}\right)
+\]
+
+where \(n\) is lineup possessions and \(k=100\). As the sample grows, the
+lineup retains more of its raw performance. Small samples remain closer to
+the team baseline.
+
+The analysis also uses **1,000 game-level bootstrap samples** with seed
+**42**. Confidence intervals are reported only when the lineup has enough
+valid bootstrap support.
+
+### Production ranking
+
+Chronological validation selected:
+
+```text
+production_rating_method = team_shrunk_net_rating
+```
+
+The production method is used to rank historically observed lineups with
+100+ possessions. Raw ratings, confidence intervals, and Phase 3
+player-impact projections remain diagnostic signals.
+
+### Generated Phase 4 outputs
+
+```text
+data/processed/lineup_analysis.csv
+data/processed/lineup_visualizations/lineup_raw_vs_shrunk_net_rating.png
+data/processed/lineup_visualizations/lineup_possessions_vs_net_rating.png
+data/processed/lineup_visualizations/lineup_confidence_interval_rankings.png
+data/processed/lineup_visualizations/lineup_history_vs_player_impact_projection.png
+data/processed/lineup_visualizations/hou_best_qualifying_lineups.png
+data/processed/lineup_visualizations/okc_best_qualifying_lineups.png
+```
+
+## Phase 5: Lineup optimization
+
+Phase 5 turns the player-impact and lineup-analysis outputs into scenario
+recommendations. It separates hard eligibility rules from predictive
+ranking so an invalid lineup cannot rank above a valid one.
+
+### Optimization player features
+
+`src/modeling/build_optimization_features.py` creates one current
+optimization profile per team-player. The feature set includes:
+
+- Roster availability and optimization eligibility
+- Guard, wing, big, and hybrid position groups
+- Primary ball-handler and capable-shooter flags
+- Ball-handling and spacing scores
+- Turnover-risk score
+- Projected offense and defense
+- Ridge APM and player-impact reliability
+
+Hybrid position groups are intentionally multi-label. For example, `G-F`
+sets both guard and wing flags, while `F-C` sets both wing and big flags.
+
+The current available pools are:
+
+| Team | Available players | Primary ball handlers | Capable shooters |
+|---|---:|---:|---:|
+| HOU | 14 | 4 | 9 |
+| OKC | 16 | 4 | 12 |
+
+### Candidate generation and hard constraints
+
+`src/modeling/build_lineup_candidates.py` enumerates every five-player
+combination from the available roster.
+
+Every core-qualified lineup must have:
+
+1. Exactly five available players
+2. At least one primary ball handler
+3. At least two capable shooters
+
+Scenario-specific positional rules are applied later by
+`src/modeling/optimize_lineups.py`.
+
+| Team | Five-player combinations | Core-qualified |
+|---|---:|---:|
+| HOU | 2,002 | 1,710 |
+| OKC | 4,368 | 3,572 |
+| **Total** | **6,370** | **5,282** |
+
+### Historical and teammate-pair evidence
+
+`src/modeling/build_lineup_evidence.py` adds two reliability-aware evidence
+signals:
+
+- Historical performance for the exact five-player lineup
+- Average chemistry across the lineup's ten teammate pairs
+
+Raw pair net rating relative to the team is shrunk using:
+
+\[
+\text{Shrunk Pair Adjustment}
+=
+\frac{n}{n+250}
+\left(\text{Pair Net Rating vs. Team}\right)
+\]
+
+The lineup chemistry score averages the ten shrunk pair adjustments. Missing
+or low-possession evidence receives less influence through separate
+reliability measures. An unobserved five-player lineup has no direct
+historical-lineup contribution, but it can still receive teammate-pair
+evidence.
+
+### Scenario scoring
+
+Every core-qualified candidate is evaluated for five game situations:
+
+- `balanced`
+- `offensive`
+- `defensive`
+- `closing`
+- `small_ball`
+
+The base score combines standardized lineup features with scenario-specific
+weights:
+
+\[
+B
+=
+w_o z_{\text{offense}}
++
+w_d z_{\text{defense}}
++
+w_s z_{\text{spacing}}
++
+w_t z_{\text{turnover}}
+\]
+
+The production evidence score then combines the base scenario score,
+reliability-adjusted historical lineup evidence, and teammate-pair
+chemistry:
+
+\[
+\text{Evidence-Adjusted Score}
+=
+0.152318B
++
+0.597500H
++
+0.250182P
+\]
+
+where \(H\) and \(P\) are the standardized historical and pair-evidence
+components. Valid scores are scaled to a 0–100 `lineup_score` within each
+team and scenario for presentation. The ranking itself uses the
+evidence-adjusted score.
+
+The valid scenario pools are:
+
+| Team | Balanced | Offensive | Defensive | Closing | Small ball |
+|---|---:|---:|---:|---:|---:|
+| HOU | 1,309 | 1,236 | 1,309 | 462 | 597 |
+| OKC | 2,578 | 3,264 | 2,578 | 1,194 | 1,833 |
+
+The optimizer saves the top ten valid recommendations for every
+team-scenario pair, producing **100** recommendation rows.
+
+### Learning the blend weights
+
+`src/modeling/learn_lineup_blend_weights.py` learns the three nonnegative
+production weights with possession-weighted positive Ridge regression. The
+games are split chronologically so future results cannot influence earlier
+feature construction:
+
+| Block | Games | Dates | Purpose |
+|---|---:|---|---|
+| Development | 94 | 2024-10-23 to 2025-02-03 | Build component estimates |
+| Blend learning | 32 | 2025-02-04 to 2025-03-10 | Learn blend weights |
+| Final untouched test | 33 | 2025-03-12 to 2025-04-13 | Final evaluation only |
+
+The learning dataset contains **54 reliable scenario rows** representing
+**13 distinct lineups**. Possession weights are capped at 250 so one
+high-usage lineup cannot dominate the fit. Chronological cross-validation
+selected:
+
+```text
+blend_ridge_alpha = 1000
+```
+
+The frozen normalized weights are:
+
+| Component | Weight | Bootstrap lower | Bootstrap upper |
+|---|---:|---:|---:|
+| Base scenario score | 0.152318 | 0.000000 | 0.337442 |
+| Historical lineup evidence | 0.597500 | 0.130650 | 1.000000 |
+| Teammate-pair chemistry | 0.250182 | 0.000000 | 0.562216 |
+
+The wide intervals are important: the learned blend performed best on the
+untouched block, but the exact coefficient values remain uncertain because
+only a small number of lineups accumulated reliable future possessions.
+
+### Chronological validation results
+
+On reliable future lineups with at least 25 possessions:
+
+| Production method | Lineups | Coverage | Weighted correlation | Rank correlation |
+|---|---:|---:|---:|---:|
+| Base scenario score | 70 | 0.56 | -0.1613 | -0.0863 |
+| Learned evidence blend | 70 | 0.56 | 0.3547 | 0.3267 |
+
+The learned blend also improved over the manually selected grid reference:
+
+| Blend configuration | Weighted correlation | Rank correlation |
+|---|---:|---:|
+| Original 75/10/15 | 0.1893 | 0.0802 |
+| Grid 60/25/15 | 0.3226 | 0.2326 |
+| Learned positive Ridge | **0.3548** | **0.3267** |
+
+The separately saved validation summaries can differ by 0.0001 after
+rounding, which explains the 0.3547 and 0.3548 displays above.
+
+Final learned-blend results by scenario:
+
+| Scenario | Reliable lineups | Weighted correlation | Rank correlation |
+|---|---:|---:|---:|
+| Balanced | 18 | 0.2758 | 0.2611 |
+| Closing | 7 | 0.6411 | 0.5714 |
+| Defensive | 18 | 0.2775 | 0.2611 |
+| Offensive | 17 | 0.2714 | 0.2868 |
+| Small ball | 10 | 0.6491 | 0.5758 |
+
+The final test block is reporting-only. The sensitivity grid does not refit
+or replace the frozen production weights.
+
+### Run Phase 5
+
+Build the Phase 5 datasets in dependency order:
+
+```bash
+python -m src.modeling.build_optimization_features
+python -m src.modeling.build_lineup_candidates
+python -m src.modeling.build_lineup_evidence
+python -m src.modeling.optimize_lineups
+python -m src.modeling.validate_lineup_optimization
+python -m src.modeling.learn_lineup_blend_weights
+python -m src.modeling.tune_lineup_optimization
+python -m src.modeling.build_optimization_visualizations
+```
+
+Filter the saved recommendations without retraining:
+
+```bash
+python -m src.modeling.optimize_lineups \
+  --team HOU \
+  --scenario balanced \
+  --exclude-player "Alperen Sengun" \
+  --top-n 5
+```
+
+The same interface supports `--require-player` and `--exclude-player`
+filters.
+
+### Generated Phase 5 outputs
+
+```text
+data/processed/player_optimization_features.csv
+data/processed/lineup_candidates.csv
+data/processed/teammate_pair_metrics.csv
+data/processed/teammate_pair_evidence.csv
+data/processed/lineup_candidate_evidence.csv
+data/processed/lineup_scenario_scores.csv
+data/processed/lineup_recommendations.csv
+data/processed/lineup_optimization_training_scores.csv
+data/processed/lineup_optimization_validation_predictions.csv
+data/processed/lineup_optimization_validation_metrics.csv
+data/processed/lineup_optimization_weight_search.csv
+data/processed/lineup_optimization_weight_scenario_metrics.csv
+data/processed/lineup_optimization_weight_sensitivity.csv
+data/processed/lineup_blend_learning_predictions.csv
+data/processed/lineup_blend_final_test_predictions.csv
+data/processed/lineup_blend_ridge_cv.csv
+data/processed/lineup_blend_learned_weights.csv
+data/processed/lineup_blend_final_test_metrics.csv
+data/processed/lineup_blend_model.json
+data/processed/optimization_visualizations/top_lineup_scenario_composition.png
+data/processed/optimization_visualizations/top_lineup_component_profiles.png
+data/processed/optimization_visualizations/lineup_blend_validation_comparison.png
+data/processed/optimization_visualizations/lineup_blend_learned_weights.png
+```
+
+## Build or refresh the project
 
 Install the dependencies:
 
@@ -320,13 +666,13 @@ Install the dependencies:
 python -m pip install -r requirements.txt
 ```
 
-Run the complete pipeline:
+Run the ingestion and core modeling pipeline:
 
 ```bash
 python -u src/build_database.py
 ```
 
-The pipeline performs:
+The core builder performs:
 
 1. Base NBA data extraction
 2. Advanced play-by-play and shot ingestion
@@ -339,17 +685,44 @@ The pipeline performs:
 9. Player-impact comparison
 10. MySQL schema creation and data loading
 
-NBA.com may throttle repeated requests. Full ingestion can require retries and may take significant time.
+Phase 4 and Phase 5 are explicit modeling workflows. After the core processed
+data is available, run the Phase 4 analysis and the Phase 5 commands shown
+above, then reload MySQL:
+
+```bash
+python -m src.modeling.build_lineup_analysis
+python -m src.modeling.build_lineup_visualizations
+python -m src.modeling.build_optimization_features
+python -m src.modeling.build_lineup_candidates
+python -m src.modeling.build_lineup_evidence
+python -m src.modeling.optimize_lineups
+python -m src.modeling.validate_lineup_optimization
+python -m src.modeling.learn_lineup_blend_weights
+python -m src.modeling.tune_lineup_optimization
+python -m src.modeling.build_optimization_visualizations
+python -u src/load_mysql.py
+```
+
+NBA.com may throttle repeated requests. Full ingestion can require retries
+and may take significant time.
 
 ## Load existing processed data into MySQL
 
-If the CSV and model outputs already exist, reload MySQL without downloading the NBA data:
+If the CSV and model outputs already exist, reload MySQL without downloading
+the NBA data:
 
 ```bash
 python -u src/load_mysql.py
 ```
 
 The password is requested at runtime and is not stored in the repository.
+The Phase 5 load includes:
+
+- 37 player optimization profiles
+- 26,410 scenario-score rows
+- 100 materialized recommendations
+- 3 learned blend weights
+- 64 chronological validation metrics
 
 ## Run the dashboard
 
@@ -370,21 +743,49 @@ The dashboard includes:
 
 ## Run SQL analysis
 
-Open `sql/analysis_queries.sql` in MySQL Workbench or run the queries using the connection settings from `src/config.py`.
+Open `sql/analysis_queries.sql` in MySQL Workbench or run the queries using
+the connection settings from `src/config.py`. The file includes examples for
+shot value, player impact, historical lineup rankings, optimization player
+pools, scenario recommendations, evidence, and chronological validation.
+
+## Run the tests
+
+Run the complete test suite:
+
+```bash
+python -m unittest discover -s tests
+```
+
+Check patch whitespace before committing:
+
+```bash
+git diff --check
+```
 
 ## Important reset behavior
 
-`sql/create_tables.sql` drops and recreates the project tables and views. Running `src/load_mysql.py` or the complete builder resets the project schema before loading the generated datasets.
+`sql/create_tables.sql` drops and recreates the project tables and views.
+Running `src/load_mysql.py` or the core builder resets the project schema
+before loading the generated datasets.
 
-## Current limitation and next phase
+## Current limitations
 
-Phase 3 is complete for the current Houston and Oklahoma City dataset.
+Phases 1–5 are complete for the current Houston and Oklahoma City dataset.
+The recommendations should be interpreted as decision support rather than
+causal estimates or guaranteed future performance.
 
-Phase 4 will address historical lineup analysis with stronger small-sample treatment, including:
+- The data covers only HOU and OKC in one regular season.
+- Ridge APM is team-specific because opposing five-player identities are not
+  stored for every stint.
+- Availability is dataset-based and is not a live injury-report feed.
+- The blend-learning sample contains only 13 distinct reliable lineups, so
+  the bootstrap intervals remain wide.
+- One global blend is shared across teams and scenarios.
+- The optimizer ranks five-player units but does not allocate rotation
+  minutes.
+- The final validation block contains only 33 games and should remain
+  untouched when experimenting with new features.
 
-- Minimum possession thresholds
-- Shrinkage toward team averages
-- Confidence intervals
-- Additional player-impact estimates
-
-The raw Phase 4 plus-minus view has intentionally not been added yet.
+Future extensions could add opponent-specific matchups, live availability,
+multi-season training data, full ten-player RAPM, and rotation-minute
+optimization.

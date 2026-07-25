@@ -12,8 +12,16 @@ DROP VIEW IF EXISTS vw_player_shooting;
 DROP VIEW IF EXISTS vw_shot_zone_value;
 DROP VIEW IF EXISTS vw_player_impact;
 DROP VIEW IF EXISTS vw_lineup_rankings;
+DROP VIEW IF EXISTS vw_lineup_recommendations;
+DROP VIEW IF EXISTS vw_available_optimization_players;
+DROP VIEW IF EXISTS vw_lineup_validation_summary;
 
 
+DROP TABLE IF EXISTS lineup_recommendations;
+DROP TABLE IF EXISTS lineup_scenario_scores;
+DROP TABLE IF EXISTS lineup_optimization_validation_metrics;
+DROP TABLE IF EXISTS lineup_blend_learned_weights;
+DROP TABLE IF EXISTS player_optimization_features;
 DROP TABLE IF EXISTS shot_expected_values;
 DROP TABLE IF EXISTS lineup_analysis;
 DROP TABLE IF EXISTS lineup_stint_players;
@@ -413,6 +421,387 @@ CREATE TABLE lineup_analysis (
     )
 );
 
+-- Phase 5 player pool. One row per team-player optimization profile.
+CREATE TABLE player_optimization_features (
+    team_id BIGINT NOT NULL,
+    player_id BIGINT NOT NULL,
+    team_abbreviation VARCHAR(5) NOT NULL,
+    full_name VARCHAR(150) NOT NULL,
+    position VARCHAR(20) NOT NULL,
+    position_group VARCHAR(20) NOT NULL,
+
+    games INT NOT NULL,
+    starts INT NOT NULL,
+    minutes DECIMAL(16,4) NOT NULL,
+    days_since_last_appearance INT NOT NULL,
+
+    impact_possessions DECIMAL(16,4),
+    on_off_net_rating_swing DECIMAL(16,6),
+    ridge_apm DECIMAL(16,6),
+    sign_consistency DECIMAL(10,6),
+    impact_meets_threshold BOOLEAN NOT NULL,
+    impact_data_available BOOLEAN NOT NULL,
+    impact_reliability DECIMAL(10,6),
+
+    three_point_percentage DECIMAL(10,6),
+    three_point_attempts_per_36 DECIMAL(16,6),
+    shrunk_three_point_percentage DECIMAL(10,6),
+    shooting_over_expected_per_100_attempts DECIMAL(16,6),
+    assist_to_turnover_ratio DECIMAL(16,6),
+    turnover_rate_proxy DECIMAL(16,6),
+
+    offensive_impact_projection DECIMAL(16,6),
+    defensive_impact_projection DECIMAL(16,6),
+
+    is_guard BOOLEAN NOT NULL,
+    is_wing BOOLEAN NOT NULL,
+    is_big BOOLEAN NOT NULL,
+    is_eligible_for_optimization BOOLEAN NOT NULL,
+    is_available BOOLEAN NOT NULL,
+    data_driven_ball_handler_candidate BOOLEAN NOT NULL,
+    is_primary_ball_handler BOOLEAN NOT NULL,
+    is_capable_shooter BOOLEAN NOT NULL,
+
+    ball_handler_score DECIMAL(10,4),
+    spacing_score DECIMAL(10,4),
+    turnover_risk_score DECIMAL(10,4),
+    projected_offense_score DECIMAL(10,4),
+    projected_defense_score DECIMAL(10,4),
+
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (team_id, player_id),
+
+    CONSTRAINT fk_optimization_player_team
+        FOREIGN KEY (team_id)
+        REFERENCES teams(team_id),
+
+    CONSTRAINT fk_optimization_player
+        FOREIGN KEY (player_id)
+        REFERENCES players(player_id),
+
+    INDEX idx_optimization_availability (
+        team_id,
+        is_eligible_for_optimization,
+        is_available
+    ),
+
+    INDEX idx_optimization_roles (
+        team_id,
+        is_primary_ball_handler,
+        is_capable_shooter
+    ),
+
+    INDEX idx_optimization_projection (
+        team_id,
+        projected_offense_score,
+        projected_defense_score
+    )
+);
+
+-- Phase 5 complete scenario-scoring output.
+-- Invalid scenario combinations remain present with a NULL scenario rank.
+CREATE TABLE lineup_scenario_scores (
+    team_id BIGINT NOT NULL,
+    team_abbreviation VARCHAR(5) NOT NULL,
+    lineup_key VARCHAR(120) NOT NULL,
+    player_ids VARCHAR(120) NOT NULL,
+    player_names VARCHAR(1000) NOT NULL,
+    position_groups VARCHAR(100) NOT NULL,
+
+    player_1_id BIGINT NOT NULL,
+    player_2_id BIGINT NOT NULL,
+    player_3_id BIGINT NOT NULL,
+    player_4_id BIGINT NOT NULL,
+    player_5_id BIGINT NOT NULL,
+
+    primary_ball_handler_count TINYINT NOT NULL,
+    capable_shooter_count TINYINT NOT NULL,
+    guard_count TINYINT NOT NULL,
+    wing_count TINYINT NOT NULL,
+    big_count TINYINT NOT NULL,
+
+    meets_core_constraints BOOLEAN NOT NULL,
+    core_constraint_status VARCHAR(255) NOT NULL,
+
+    projected_offense_score DECIMAL(16,6),
+    projected_defense_score DECIMAL(16,6),
+    spacing_score DECIMAL(16,6),
+    turnover_risk_score DECIMAL(16,6),
+    lineup_ridge_apm DECIMAL(16,6),
+    mean_impact_reliability DECIMAL(10,6),
+    player_impact_projected_net_rating DECIMAL(16,6),
+    player_impact_projection_vs_team DECIMAL(16,6),
+
+    historical_possessions DECIMAL(16,4) NOT NULL DEFAULT 0,
+    historical_shrunk_net_rating DECIMAL(16,6),
+    historical_production_rating_vs_team DECIMAL(16,6),
+    historically_observed BOOLEAN NOT NULL,
+    historical_confidence VARCHAR(30) NOT NULL,
+    historical_lineup_evidence DECIMAL(16,6),
+    historical_evidence_reliability DECIMAL(10,6),
+    historical_reliability_adjusted_evidence DECIMAL(16,6),
+
+    pair_chemistry_score DECIMAL(16,6),
+    pair_evidence_reliability DECIMAL(10,6),
+    pair_coverage DECIMAL(10,6),
+    reliable_pair_count TINYINT NOT NULL,
+    established_pair_count TINYINT NOT NULL,
+
+    scenario VARCHAR(20) NOT NULL,
+    scenario_constraint_status VARCHAR(255) NOT NULL,
+    meets_scenario_constraints BOOLEAN NOT NULL,
+
+    weighted_z_score DECIMAL(16,8),
+    base_score_contribution DECIMAL(16,8),
+    historical_evidence_contribution DECIMAL(16,8),
+    pair_chemistry_contribution DECIMAL(16,8),
+    evidence_adjusted_score DECIMAL(16,8),
+
+    offense_weight DECIMAL(10,6) NOT NULL,
+    defense_weight DECIMAL(10,6) NOT NULL,
+    spacing_weight DECIMAL(10,6) NOT NULL,
+    turnover_weight DECIMAL(10,6) NOT NULL,
+    constraints_applied VARCHAR(500) NOT NULL,
+
+    lineup_score DECIMAL(10,4),
+    scenario_rank INT,
+
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (
+        team_id,
+        lineup_key,
+        scenario
+    ),
+
+    CONSTRAINT fk_scenario_score_team
+        FOREIGN KEY (team_id)
+        REFERENCES teams(team_id),
+
+    CONSTRAINT fk_scenario_player_1
+        FOREIGN KEY (player_1_id)
+        REFERENCES players(player_id),
+
+    CONSTRAINT fk_scenario_player_2
+        FOREIGN KEY (player_2_id)
+        REFERENCES players(player_id),
+
+    CONSTRAINT fk_scenario_player_3
+        FOREIGN KEY (player_3_id)
+        REFERENCES players(player_id),
+
+    CONSTRAINT fk_scenario_player_4
+        FOREIGN KEY (player_4_id)
+        REFERENCES players(player_id),
+
+    CONSTRAINT fk_scenario_player_5
+        FOREIGN KEY (player_5_id)
+        REFERENCES players(player_id),
+
+    CHECK (
+        scenario IN (
+            'balanced',
+            'offensive',
+            'defensive',
+            'closing',
+            'small_ball'
+        )
+    ),
+
+    CHECK (
+        offense_weight
+        + defense_weight
+        + spacing_weight
+        + turnover_weight
+        BETWEEN 0.999999 AND 1.000001
+    ),
+
+    INDEX idx_scenario_rank (
+        team_id,
+        scenario,
+        meets_scenario_constraints,
+        scenario_rank
+    ),
+
+    INDEX idx_scenario_final_score (
+        team_id,
+        scenario,
+        evidence_adjusted_score
+    ),
+
+    INDEX idx_scenario_player_1 (player_1_id),
+    INDEX idx_scenario_player_2 (player_2_id),
+    INDEX idx_scenario_player_3 (player_3_id),
+    INDEX idx_scenario_player_4 (player_4_id),
+    INDEX idx_scenario_player_5 (player_5_id)
+);
+
+-- Materialized top-ten recommendations exported by the optimizer.
+CREATE TABLE lineup_recommendations (
+    team_id BIGINT NOT NULL,
+    team_abbreviation VARCHAR(5) NOT NULL,
+    lineup_key VARCHAR(120) NOT NULL,
+    player_ids VARCHAR(120) NOT NULL,
+    player_names VARCHAR(1000) NOT NULL,
+    position_groups VARCHAR(100) NOT NULL,
+
+    player_1_id BIGINT NOT NULL,
+    player_2_id BIGINT NOT NULL,
+    player_3_id BIGINT NOT NULL,
+    player_4_id BIGINT NOT NULL,
+    player_5_id BIGINT NOT NULL,
+
+    primary_ball_handler_count TINYINT NOT NULL,
+    capable_shooter_count TINYINT NOT NULL,
+    guard_count TINYINT NOT NULL,
+    wing_count TINYINT NOT NULL,
+    big_count TINYINT NOT NULL,
+
+    meets_core_constraints BOOLEAN NOT NULL,
+    core_constraint_status VARCHAR(255) NOT NULL,
+
+    projected_offense_score DECIMAL(16,6),
+    projected_defense_score DECIMAL(16,6),
+    spacing_score DECIMAL(16,6),
+    turnover_risk_score DECIMAL(16,6),
+    lineup_ridge_apm DECIMAL(16,6),
+    mean_impact_reliability DECIMAL(10,6),
+    player_impact_projected_net_rating DECIMAL(16,6),
+    player_impact_projection_vs_team DECIMAL(16,6),
+
+    historical_possessions DECIMAL(16,4) NOT NULL DEFAULT 0,
+    historical_shrunk_net_rating DECIMAL(16,6),
+    historical_production_rating_vs_team DECIMAL(16,6),
+    historically_observed BOOLEAN NOT NULL,
+    historical_confidence VARCHAR(30) NOT NULL,
+    historical_lineup_evidence DECIMAL(16,6),
+    historical_evidence_reliability DECIMAL(10,6),
+    historical_reliability_adjusted_evidence DECIMAL(16,6),
+
+    pair_chemistry_score DECIMAL(16,6),
+    pair_evidence_reliability DECIMAL(10,6),
+    pair_coverage DECIMAL(10,6),
+    reliable_pair_count TINYINT NOT NULL,
+    established_pair_count TINYINT NOT NULL,
+
+    scenario VARCHAR(20) NOT NULL,
+    scenario_constraint_status VARCHAR(255) NOT NULL,
+    meets_scenario_constraints BOOLEAN NOT NULL,
+
+    weighted_z_score DECIMAL(16,8),
+    base_score_contribution DECIMAL(16,8),
+    historical_evidence_contribution DECIMAL(16,8),
+    pair_chemistry_contribution DECIMAL(16,8),
+    evidence_adjusted_score DECIMAL(16,8),
+
+    offense_weight DECIMAL(10,6) NOT NULL,
+    defense_weight DECIMAL(10,6) NOT NULL,
+    spacing_weight DECIMAL(10,6) NOT NULL,
+    turnover_weight DECIMAL(10,6) NOT NULL,
+    constraints_applied VARCHAR(500) NOT NULL,
+
+    lineup_score DECIMAL(10,4) NOT NULL,
+    scenario_rank INT NOT NULL,
+
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (
+        team_id,
+        scenario,
+        scenario_rank
+    ),
+
+    UNIQUE KEY uq_recommendation_lineup (
+        team_id,
+        lineup_key,
+        scenario
+    ),
+
+    CONSTRAINT fk_recommendation_score
+        FOREIGN KEY (
+            team_id,
+            lineup_key,
+            scenario
+        )
+        REFERENCES lineup_scenario_scores (
+            team_id,
+            lineup_key,
+            scenario
+        )
+        ON DELETE CASCADE,
+
+    CHECK (scenario_rank BETWEEN 1 AND 10),
+
+    INDEX idx_recommendation_lineup (
+        lineup_key
+    )
+);
+
+-- Learned global blend weights from the leakage-safe 60/20/20 procedure.
+CREATE TABLE lineup_blend_learned_weights (
+    feature VARCHAR(100) NOT NULL,
+    weight_name VARCHAR(50) NOT NULL,
+    learned_weight DECIMAL(12,9) NOT NULL,
+    bootstrap_mean DECIMAL(12,9) NOT NULL,
+    bootstrap_std DECIMAL(12,9) NOT NULL,
+    bootstrap_ci_lower DECIMAL(12,9) NOT NULL,
+    bootstrap_ci_upper DECIMAL(12,9) NOT NULL,
+    bootstrap_samples INT NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (weight_name),
+    UNIQUE KEY uq_blend_weight_feature (feature),
+
+    CHECK (learned_weight BETWEEN 0 AND 1),
+    CHECK (
+        bootstrap_ci_lower
+        <= bootstrap_ci_upper
+    )
+);
+
+-- Chronological final-holdout validation metrics for the optimizer.
+CREATE TABLE lineup_optimization_validation_metrics (
+    team_abbreviation VARCHAR(5) NOT NULL,
+    scenario VARCHAR(20) NOT NULL,
+    method VARCHAR(50) NOT NULL,
+    evaluation_scope VARCHAR(50) NOT NULL,
+    lineups INT NOT NULL,
+    coverage DECIMAL(10,6) NOT NULL,
+    future_possessions DECIMAL(16,4) NOT NULL,
+    correlation DECIMAL(12,8),
+    weighted_correlation DECIMAL(12,8),
+    ranking_stability DECIMAL(12,8),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    PRIMARY KEY (
+        team_abbreviation,
+        scenario,
+        method,
+        evaluation_scope
+    ),
+
+    CHECK (coverage BETWEEN 0 AND 1),
+    CHECK (
+        correlation IS NULL
+        OR correlation BETWEEN -1 AND 1
+    ),
+    CHECK (
+        weighted_correlation IS NULL
+        OR weighted_correlation BETWEEN -1 AND 1
+    ),
+    CHECK (
+        ranking_stability IS NULL
+        OR ranking_stability BETWEEN -1 AND 1
+    ),
+
+    INDEX idx_optimization_validation (
+        method,
+        evaluation_scope,
+        scenario
+    )
+);
+
 CREATE OR REPLACE VIEW vw_player_impact AS
 SELECT
     impact.team_id,
@@ -481,6 +870,72 @@ SELECT
     analysis.sample_size_category
 FROM lineup_analysis analysis
 WHERE analysis.production_ranking_eligible = TRUE;
+
+CREATE OR REPLACE VIEW vw_available_optimization_players AS
+SELECT
+    features.team_id,
+    features.team_abbreviation,
+    features.player_id,
+    features.full_name,
+    features.position,
+    features.position_group,
+    features.minutes,
+    features.ridge_apm,
+    features.impact_reliability,
+    features.is_primary_ball_handler,
+    features.is_capable_shooter,
+    features.ball_handler_score,
+    features.spacing_score,
+    features.turnover_risk_score,
+    features.projected_offense_score,
+    features.projected_defense_score
+FROM player_optimization_features features
+WHERE
+    features.is_eligible_for_optimization = TRUE
+    AND features.is_available = TRUE;
+
+CREATE OR REPLACE VIEW vw_lineup_recommendations AS
+SELECT
+    recommendations.team_id,
+    recommendations.team_abbreviation,
+    recommendations.scenario,
+    recommendations.scenario_rank,
+    recommendations.lineup_key,
+    recommendations.player_names,
+    recommendations.position_groups,
+    recommendations.primary_ball_handler_count,
+    recommendations.capable_shooter_count,
+    recommendations.guard_count,
+    recommendations.wing_count,
+    recommendations.big_count,
+    recommendations.projected_offense_score,
+    recommendations.projected_defense_score,
+    recommendations.spacing_score,
+    recommendations.turnover_risk_score,
+    recommendations.historically_observed,
+    recommendations.historical_possessions,
+    recommendations.historical_confidence,
+    recommendations.historical_lineup_evidence,
+    recommendations.historical_evidence_reliability,
+    recommendations.pair_chemistry_score,
+    recommendations.pair_evidence_reliability,
+    recommendations.evidence_adjusted_score,
+    recommendations.lineup_score
+FROM lineup_recommendations recommendations;
+
+CREATE OR REPLACE VIEW vw_lineup_validation_summary AS
+SELECT
+    metrics.team_abbreviation,
+    metrics.scenario,
+    metrics.method,
+    metrics.lineups,
+    metrics.coverage,
+    metrics.future_possessions,
+    metrics.correlation,
+    metrics.weighted_correlation,
+    metrics.ranking_stability
+FROM lineup_optimization_validation_metrics metrics
+WHERE metrics.evaluation_scope = 'future_25_plus';
 
 CREATE OR REPLACE VIEW vw_player_shooting AS
 SELECT

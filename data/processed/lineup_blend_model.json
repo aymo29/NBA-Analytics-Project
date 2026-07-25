@@ -1,0 +1,46 @@
+{
+  "model": "positive_possession_weighted_ridge",
+  "feature_columns": [
+    "weighted_z_score",
+    "historical_evidence_z",
+    "pair_chemistry_z"
+  ],
+  "target": "future_net_rating_vs_team",
+  "selected_ridge_alpha": 1000.0,
+  "intercept": -6.047651422114416,
+  "weights": {
+    "base_weight": 0.15231842556497974,
+    "history_weight": 0.5974998666747631,
+    "pair_weight": 0.2501817077602572
+  },
+  "development_games": 94,
+  "development_dates": "2024-10-23 to 2025-02-03",
+  "blend_learning_games": 32,
+  "blend_learning_dates": "2025-02-04 to 2025-03-10",
+  "final_testing_games": 33,
+  "final_testing_dates": "2025-03-12 to 2025-04-13",
+  "learning_reliable_rows": 54,
+  "learning_distinct_lineups": 13,
+  "learning_pipeline": {
+    "training_games": 94,
+    "evaluation_games": 32,
+    "training_features": 35,
+    "training_candidates": 2574,
+    "scored_rows": 10380,
+    "future_rows": 1815,
+    "ridge_apm_alpha": 1000.0
+  },
+  "final_pipeline": {
+    "training_games": 126,
+    "evaluation_games": 33,
+    "training_features": 36,
+    "training_candidates": 3289,
+    "scored_rows": 12725,
+    "future_rows": 1760,
+    "ridge_apm_alpha": 1000.0
+  },
+  "possession_reliability_minimum": 25.0,
+  "possession_weight_cap": 250.0,
+  "bootstrap_samples": 500,
+  "random_seed": 42
+}

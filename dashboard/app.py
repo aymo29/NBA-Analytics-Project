@@ -1,20 +1,20 @@
 from pathlib import Path
 import sys
+
 import altair as alt
 import mysql.connector
+import pandas as pd
 import streamlit as st
 from mysql.connector import Error
-import pandas as pd
 
-# Locate the src folder so app.py can import config.py.
+
+# Locate the src folder.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
 
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-
-# Import the MySQL settings from src/config.py.
 from config import (
     MYSQL_DATABASE,
     MYSQL_HOST,
@@ -23,36 +23,31 @@ from config import (
 )
 
 
-# Configure the browser tab and dashboard layout.
 st.set_page_config(
     page_title="NBA Analytics Dashboard",
     page_icon="🏀",
     layout="wide",
 )
 
-
-# Dashboard heading.
 st.title("NBA Analytics Dashboard")
-st.caption("Houston Rockets and Oklahoma City Thunder — 2024–25 Regular Season")
+st.caption(
+    "Houston Rockets and Oklahoma City Thunder — 2024–25 Regular Season"
+)
 
 
-# Ask for the password without storing it in the code.
+# Database connection.
 with st.sidebar:
     st.header("Database Connection")
-
     mysql_password = st.text_input(
         "MySQL password",
         type="password",
     )
 
-
-# Stop until the user enters a password.
 if not mysql_password:
     st.info("Enter your MySQL root password in the sidebar to connect.")
     st.stop()
 
 
-# Cache the connection so Streamlit does not reconnect after every interaction.
 @st.cache_resource
 def get_database_connection(password):
     return mysql.connector.connect(
@@ -64,7 +59,6 @@ def get_database_connection(password):
     )
 
 
-# Attempt to connect to MySQL.
 try:
     connection = get_database_connection(mysql_password)
 
@@ -76,7 +70,6 @@ except Error as error:
     st.stop()
 
 
-# Run a SQL query and return the results as a pandas DataFrame.
 def run_query(query, parameters=None):
     cursor = connection.cursor(dictionary=True)
 
@@ -89,7 +82,7 @@ def run_query(query, parameters=None):
         cursor.close()
 
 
-# Retrieve the two project teams.
+# Team selection.
 teams_query = """
 SELECT
     team_id,
@@ -102,8 +95,6 @@ ORDER BY team_name;
 
 teams_df = run_query(teams_query)
 
-
-# Create a dropdown displaying team names.
 team_names = teams_df["team_name"].tolist()
 
 selected_team_name = st.sidebar.selectbox(
@@ -111,8 +102,6 @@ selected_team_name = st.sidebar.selectbox(
     options=team_names,
 )
 
-
-# Retrieve the selected team's ID and abbreviation.
 selected_team = teams_df[
     teams_df["team_name"] == selected_team_name
 ].iloc[0]
@@ -121,7 +110,7 @@ selected_team_id = int(selected_team["team_id"])
 selected_abbreviation = selected_team["abbreviation"]
 
 
-# Query the selected team's season summary.
+# Season overview.
 summary_query = """
 SELECT
     COUNT(*) AS games,
@@ -141,12 +130,8 @@ summary_df = run_query(
 
 summary = summary_df.iloc[0]
 
-
-# Add a section heading for the selected team.
 st.header(f"{selected_team_name} Season Overview")
 
-
-# Display six summary cards across the page.
 column1, column2, column3, column4, column5, column6 = st.columns(6)
 
 column1.metric(
@@ -179,17 +164,17 @@ column6.metric(
     "2024–25",
 )
 
-# Separate the overview from the shooting section.
 st.divider()
 
+
+# Player shooting.
 st.header("Player Shooting")
+
 st.write(
     "Compare each player's actual shooting percentage with the "
     "percentage expected from the types and locations of their shots."
 )
 
-
-# Allow the user to control the minimum sample size.
 minimum_attempts = st.sidebar.slider(
     "Minimum shot attempts",
     min_value=0,
@@ -198,8 +183,6 @@ minimum_attempts = st.sidebar.slider(
     step=25,
 )
 
-
-# Retrieve shooting results for the selected team.
 shooting_query = """
 SELECT
     player_id,
@@ -219,20 +202,15 @@ ORDER BY shooting_over_expected DESC;
 
 shooting_df = run_query(
     shooting_query,
-    (
-        selected_team_id,
-        minimum_attempts,
-    ),
+    (selected_team_id, minimum_attempts),
 )
 
-# Handle the possibility that no player meets the selected minimum.
 if shooting_df.empty:
     st.warning(
         "No players meet the selected minimum-attempt requirement."
     )
 
 else:
-    # Create a copy for presentation formatting.
     shooting_display = shooting_df.copy()
 
     shooting_display["FG%"] = (
@@ -255,7 +233,6 @@ else:
         shooting_display["expected_points_per_shot"]
     ).round(3)
 
-        # Display the most useful columns in a readable table.
     st.dataframe(
         shooting_display[
             [
@@ -281,7 +258,6 @@ else:
 
     st.subheader("Actual vs. Expected Field-Goal Percentage")
 
-    # Use the original database decimals, not shooting_display.
     shooting_chart = pd.DataFrame(
         {
             "Player": shooting_df["full_name"],
@@ -292,9 +268,7 @@ else:
                 shooting_df["expected_field_goal_percentage"]
             ).astype(float),
         }
-    )
-
-    shooting_chart = shooting_chart.melt(
+    ).melt(
         id_vars="Player",
         var_name="Metric",
         value_name="Percentage",
@@ -304,11 +278,7 @@ else:
         alt.Chart(shooting_chart)
         .mark_bar()
         .encode(
-            x=alt.X(
-                "Player:N",
-                title="Player",
-                sort=None,
-            ),
+            x=alt.X("Player:N", title="Player", sort=None),
             xOffset="Metric:N",
             y=alt.Y(
                 "Percentage:Q",
@@ -335,19 +305,18 @@ else:
         )
     )
 
-    st.altair_chart(
-        chart,
-        use_container_width=True,
-    )
+    st.altair_chart(chart, use_container_width=True)
 
-    st.divider()
+st.divider()
 
+
+# Shot-zone analysis.
 st.header("Shot-Zone Value")
+
 st.write(
     "Compare the efficiency and expected value of shots from "
     "different areas of the court."
 )
-
 
 minimum_zone_attempts = st.sidebar.slider(
     "Minimum zone attempts",
@@ -381,10 +350,7 @@ ORDER BY actual_points_per_shot DESC;
 
 zone_df = run_query(
     zone_query,
-    (
-        selected_team_id,
-        minimum_zone_attempts,
-    ),
+    (selected_team_id, minimum_zone_attempts),
 )
 
 if zone_df.empty:
@@ -407,17 +373,13 @@ else:
         ).astype(float) * 100
     ).round(1)
 
-    zone_display["Actual points per shot"] = (
-        pd.to_numeric(
-            zone_display["actual_points_per_shot"]
-        ).astype(float)
-    ).round(3)
+    zone_display["Actual points per shot"] = pd.to_numeric(
+        zone_display["actual_points_per_shot"]
+    ).astype(float).round(3)
 
-    zone_display["Expected points per shot"] = (
-        pd.to_numeric(
-            zone_display["expected_points_per_shot"]
-        ).astype(float)
-    ).round(3)
+    zone_display["Expected points per shot"] = pd.to_numeric(
+        zone_display["expected_points_per_shot"]
+    ).astype(float).round(3)
 
     st.dataframe(
         zone_display[
@@ -457,11 +419,7 @@ else:
         alt.Chart(zone_chart)
         .mark_bar()
         .encode(
-            y=alt.Y(
-                "Zone:N",
-                title=None,
-                sort="-x",
-            ),
+            y=alt.Y("Zone:N", title=None, sort="-x"),
             yOffset="Metric:N",
             x=alt.X(
                 "Points per shot:Q",
@@ -485,18 +443,18 @@ else:
         )
     )
 
-    st.altair_chart(
-        chart,
-        use_container_width=True,
-    )
+    st.altair_chart(chart, use_container_width=True)
+
 st.divider()
 
+
+# Player impact.
 st.header("Player Impact")
+
 st.write(
     "Compare raw net rating, on/off net-rating swing, and "
     "team-specific ridge adjusted plus-minus."
 )
-
 
 minimum_impact_possessions = st.sidebar.slider(
     "Minimum player-impact possessions",
@@ -510,7 +468,6 @@ stable_impact_only = st.sidebar.checkbox(
     "Show only stable impact estimates",
     value=False,
 )
-
 
 player_impact_query = """
 SELECT
@@ -535,15 +492,10 @@ ORDER BY
     ridge_apm DESC;
 """
 
-
 player_impact_df = run_query(
     player_impact_query,
-    (
-        selected_team_id,
-        minimum_impact_possessions,
-    ),
+    (selected_team_id, minimum_impact_possessions),
 )
-
 
 impact_numeric_columns = [
     "minutes",
@@ -557,7 +509,6 @@ impact_numeric_columns = [
     "consensus_rank",
 ]
 
-
 if not player_impact_df.empty:
     for column in impact_numeric_columns:
         player_impact_df[column] = pd.to_numeric(
@@ -565,12 +516,10 @@ if not player_impact_df.empty:
             errors="coerce",
         )
 
-
 if stable_impact_only and not player_impact_df.empty:
     player_impact_df = player_impact_df[
         player_impact_df["stability_flag"] == "stable"
     ].copy()
-
 
 if player_impact_df.empty:
     st.warning(
@@ -579,12 +528,10 @@ if player_impact_df.empty:
 
 else:
     consensus_leader = (
-        player_impact_df
-        .sort_values(
+        player_impact_df.sort_values(
             ["consensus_rank", "ridge_apm"],
             ascending=[True, False],
-        )
-        .iloc[0]
+        ).iloc[0]
     )
 
     ridge_leader = player_impact_df.loc[
@@ -621,23 +568,10 @@ else:
         f"{on_off_leader['on_off_net_rating_swing']:+.2f}",
     )
 
-
     impact_display = player_impact_df.copy()
 
-    display_numeric_columns = [
-        "minutes",
-        "possessions",
-        "raw_plus_minus",
-        "raw_net_rating",
-        "on_off_net_rating_swing",
-        "ridge_apm",
-        "coefficient_stability_std",
-        "sign_consistency",
-        "consensus_rank",
-    ]
-
-    impact_display[display_numeric_columns] = (
-        impact_display[display_numeric_columns].round(2)
+    impact_display[impact_numeric_columns] = (
+        impact_display[impact_numeric_columns].round(2)
     )
 
     st.dataframe(
@@ -676,17 +610,13 @@ else:
         use_container_width=True,
     )
 
-
     st.subheader("Impact Metric Comparison")
 
     impact_chart_source = (
-        player_impact_df
-        .sort_values(
+        player_impact_df.sort_values(
             ["consensus_rank", "ridge_apm"],
             ascending=[True, False],
-        )
-        .head(15)
-        .copy()
+        ).head(15).copy()
     )
 
     player_order = impact_chart_source["full_name"].tolist()
@@ -716,21 +646,13 @@ else:
 
     zero_line = (
         alt.Chart(pd.DataFrame({"rating": [0]}))
-        .mark_rule(
-            color="#555555",
-            strokeWidth=1,
-        )
-        .encode(
-            x="rating:Q",
-        )
+        .mark_rule(color="#555555", strokeWidth=1)
+        .encode(x="rating:Q")
     )
 
     impact_points = (
         alt.Chart(impact_chart_source)
-        .mark_point(
-            filled=True,
-            size=100,
-        )
+        .mark_point(filled=True, size=100)
         .encode(
             y=alt.Y(
                 "full_name:N",
@@ -758,14 +680,8 @@ else:
                 ),
             ),
             tooltip=[
-                alt.Tooltip(
-                    "full_name:N",
-                    title="Player",
-                ),
-                alt.Tooltip(
-                    "metric:N",
-                    title="Metric",
-                ),
+                alt.Tooltip("full_name:N", title="Player"),
+                alt.Tooltip("metric:N", title="Metric"),
                 alt.Tooltip(
                     "rating:Q",
                     title="Rating",
@@ -778,10 +694,7 @@ else:
     impact_chart = (
         zero_line + impact_points
     ).properties(
-        height=max(
-            350,
-            30 * len(player_order),
-        )
+        height=max(350, 30 * len(player_order))
     )
 
     st.altair_chart(
@@ -795,24 +708,34 @@ else:
         "player lineups are not stored, it is not full NBA RAPM."
     )
 
-
 st.divider()
 
+
+# Historical lineup rankings.
 st.header("Five-Player Lineup Performance")
+
 st.write(
-    "Compare the offensive, defensive, and net ratings of the "
-    "five-player combinations used by the selected team."
+    "Compare historical five-player lineups using sample-adjusted rankings "
+    "or explore their raw net ratings."
 )
 
+lineup_ranking_mode = st.radio(
+    "Historical lineup ranking",
+    options=[
+        "Sample-adjusted rankings",
+        "Raw net rating",
+    ],
+    horizontal=True,
+    key="historical_lineup_ranking_mode",
+)
 
 minimum_lineup_possessions = st.sidebar.slider(
     "Minimum lineup possessions",
     min_value=10,
-    max_value=200,
-    value=50,
+    max_value=1000,
+    value=100,
     step=10,
 )
-
 
 maximum_lineups = st.sidebar.slider(
     "Number of lineups to display",
@@ -822,36 +745,84 @@ maximum_lineups = st.sidebar.slider(
     step=5,
 )
 
-lineup_query = """
-SELECT
-    lineup_key,
-    lineup_players,
-    stints,
-    minutes,
-    possessions,
-    points_for,
-    points_against,
-    offensive_rating,
-    defensive_rating,
-    net_rating,
-    expected_offensive_rating
-FROM vw_lineup_performance
-WHERE team_id = %s
-  AND possessions >= %s
-ORDER BY net_rating DESC;
-"""
+use_adjusted_rankings = (
+    lineup_ranking_mode == "Sample-adjusted rankings"
+)
+
+if use_adjusted_rankings:
+    effective_lineup_minimum = max(
+        100,
+        minimum_lineup_possessions,
+    )
+
+    st.caption(
+        "Sample-adjusted rankings require at least 100 estimated possessions "
+        "and shrink each lineup's rating toward its team's baseline. "
+        f"Current minimum: {effective_lineup_minimum:,} possessions."
+    )
+
+    lineup_query = """
+    SELECT
+        production_rank_team AS production_rank,
+        lineup_key,
+        player_names AS lineup_players,
+        games_played,
+        stints_played AS stints,
+        minutes,
+        possessions,
+        points_for,
+        points_against,
+        offensive_rating,
+        defensive_rating,
+        raw_net_rating AS net_rating,
+        expected_offensive_rating,
+        production_rating,
+        production_ci_lower,
+        production_ci_upper
+    FROM vw_lineup_rankings
+    WHERE team_id = %s
+      AND possessions >= %s
+    ORDER BY production_rank_team ASC, lineup_key ASC;
+    """
+
+else:
+    effective_lineup_minimum = minimum_lineup_possessions
+
+    st.caption(
+        "Raw net ratings describe observed scoring margins per 100 "
+        "estimated possessions. Small samples can produce extreme values."
+    )
+
+    lineup_query = """
+    SELECT
+        lineup_key,
+        lineup_players,
+        stints,
+        minutes,
+        possessions,
+        points_for,
+        points_against,
+        offensive_rating,
+        defensive_rating,
+        net_rating,
+        expected_offensive_rating
+    FROM vw_lineup_performance
+    WHERE team_id = %s
+      AND possessions >= %s
+    ORDER BY net_rating DESC, lineup_key ASC;
+    """
 
 lineup_df = run_query(
     lineup_query,
     (
         selected_team_id,
-        minimum_lineup_possessions,
+        effective_lineup_minimum,
     ),
 )
 
 if lineup_df.empty:
-    st.warning(
-        "No lineups meet the selected minimum-possession requirement."
+    st.info(
+        "No historical lineups meet the selected possession requirement."
     )
 
 else:
@@ -866,94 +837,147 @@ else:
         "expected_offensive_rating",
     ]
 
+    if use_adjusted_rankings:
+        lineup_numeric_columns += [
+            "production_rating",
+            "production_ci_lower",
+            "production_ci_upper",
+        ]
+
+        lineup_df["production_rank"] = pd.to_numeric(
+            lineup_df["production_rank"],
+            errors="coerce",
+        ).astype("Int64")
+
     for column in lineup_numeric_columns:
         lineup_df[column] = pd.to_numeric(
-            lineup_df[column]
+            lineup_df[column],
+            errors="coerce",
         ).astype(float)
 
-    lineup_df[lineup_numeric_columns] = (
-        lineup_df[lineup_numeric_columns].round(2)
-    )
+    lineup_display_columns = [
+        "lineup_players",
+        "minutes",
+        "possessions",
+        "points_for",
+        "points_against",
+        "offensive_rating",
+        "defensive_rating",
+        "net_rating",
+        "expected_offensive_rating",
+    ]
+
+    if use_adjusted_rankings:
+        lineup_display_columns = [
+            "production_rank",
+            "lineup_players",
+            "games_played",
+            "minutes",
+            "possessions",
+            "net_rating",
+            "production_rating",
+            "production_ci_lower",
+            "production_ci_upper",
+            "offensive_rating",
+            "defensive_rating",
+            "expected_offensive_rating",
+        ]
 
     st.dataframe(
-        lineup_df[
-            [
-                "lineup_players",
-                "minutes",
-                "possessions",
-                "points_for",
-                "points_against",
-                "offensive_rating",
-                "defensive_rating",
-                "net_rating",
-                "expected_offensive_rating",
-            ]
-        ].rename(
+        lineup_df[lineup_display_columns].rename(
             columns={
+                "production_rank": "Team rank",
                 "lineup_players": "Lineup",
+                "games_played": "Games",
                 "minutes": "Minutes",
                 "possessions": "Possessions",
                 "points_for": "Points for",
                 "points_against": "Points against",
                 "offensive_rating": "Offensive rating",
                 "defensive_rating": "Defensive rating",
-                "net_rating": "Net rating",
+                "net_rating": "Raw net rating",
                 "expected_offensive_rating": "Expected offensive rating",
+                "production_rating": "Sample-adjusted net rating",
+                "production_ci_lower": "95% CI lower",
+                "production_ci_upper": "95% CI upper",
             }
-        ),
+        ).round(2),
         hide_index=True,
         use_container_width=True,
     )
 
-    lineup_chart = lineup_df[
-        [
-            "lineup_players",
-            "net_rating",
-            "possessions",
-        ]
-    ].copy()
-
-
     def shorten_lineup(lineup):
-        player_names = lineup.split(" | ")
+        separator = " | " if " | " in lineup else ", "
+        names = []
 
-        shortened_names = []
+        for player_name in lineup.split(separator):
+            parts = player_name.strip().split()
 
-        for player_name in player_names:
-            name_parts = player_name.split()
-
-            if len(name_parts) > 1:
-                shortened_names.append(
-                    f"{name_parts[0][0]}. {' '.join(name_parts[1:])}"
+            if len(parts) > 1:
+                names.append(
+                    f"{parts[0][0]}. {' '.join(parts[1:])}"
                 )
-            else:
-                shortened_names.append(player_name)
+            elif parts:
+                names.append(parts[0])
 
-        return " | ".join(shortened_names)
+        return " | ".join(names)
 
+    lineup_chart = lineup_df.copy()
 
-    lineup_chart["Lineup"] = (
-        lineup_chart["lineup_players"].apply(shorten_lineup)
-    )  
-    st.subheader("Lineup Net Rating")
+    lineup_chart["Lineup"] = [
+        f"{index}. {shorten_lineup(names)}"
+        for index, names in enumerate(
+            lineup_chart["lineup_players"],
+            start=1,
+        )
+    ]
+
+    lineup_order = lineup_chart["Lineup"].tolist()
+
+    rating_columns = ["net_rating"]
+
+    if use_adjusted_rankings:
+        rating_columns.append("production_rating")
+
+    lineup_comparison = lineup_chart.melt(
+        id_vars=[
+            "Lineup",
+            "lineup_players",
+            "possessions",
+        ],
+        value_vars=rating_columns,
+        var_name="Metric",
+        value_name="Rating",
+    )
+
+    lineup_comparison["Metric"] = (
+        lineup_comparison["Metric"].replace(
+            {
+                "net_rating": "Raw net rating",
+                "production_rating": "Sample-adjusted net rating",
+            }
+        )
+    )
+
+    st.subheader("Historical Lineup Ratings")
 
     chart = (
-        alt.Chart(lineup_chart)
+        alt.Chart(lineup_comparison)
         .mark_bar()
         .encode(
             y=alt.Y(
                 "Lineup:N",
                 title=None,
-                sort="-x",
+                sort=lineup_order,
             ),
+            yOffset="Metric:N",
             x=alt.X(
-                "net_rating:Q",
-                title="Net rating per 100 estimated possessions",
+                "Rating:Q",
+                title="Net points per 100 estimated possessions",
             ),
-            color=alt.condition(
-                alt.datum.net_rating >= 0,
-                alt.value("#2ca02c"),
-                alt.value("#d62728"),
+            color=alt.Color(
+                "Metric:N",
+                title=None,
             ),
             tooltip=[
                 alt.Tooltip(
@@ -965,12 +989,15 @@ else:
                     title="Possessions",
                     format=".2f",
                 ),
+                alt.Tooltip("Metric:N"),
                 alt.Tooltip(
-                    "net_rating:Q",
-                    title="Net rating",
+                    "Rating:Q",
                     format="+.2f",
                 ),
             ],
+        )
+        .properties(
+            height=max(300, 55 * len(lineup_chart))
         )
     )
 
@@ -979,14 +1006,303 @@ else:
         use_container_width=True,
     )
 
+    if use_adjusted_rankings:
+        st.subheader("Uncertainty in Sample-Adjusted Ratings")
+
+        interval_rows = lineup_chart.dropna(
+            subset=[
+                "production_ci_lower",
+                "production_ci_upper",
+            ]
+        )
+
+        intervals = (
+            alt.Chart(interval_rows)
+            .mark_rule(
+                color="#2563eb",
+                strokeWidth=3,
+            )
+            .encode(
+                y=alt.Y(
+                    "Lineup:N",
+                    title=None,
+                    sort=lineup_order,
+                ),
+                x=alt.X(
+                    "production_ci_lower:Q",
+                    title=(
+                        "Sample-adjusted net points "
+                        "per 100 possessions"
+                    ),
+                ),
+                x2="production_ci_upper:Q",
+            )
+        )
+
+        estimates = (
+            alt.Chart(lineup_chart)
+            .mark_point(
+                color="#2563eb",
+                filled=True,
+                size=90,
+            )
+            .encode(
+                y=alt.Y(
+                    "Lineup:N",
+                    title=None,
+                    sort=lineup_order,
+                ),
+                x="production_rating:Q",
+                tooltip=[
+                    alt.Tooltip(
+                        "lineup_players:N",
+                        title="Lineup",
+                    ),
+                    alt.Tooltip(
+                        "possessions:Q",
+                        title="Possessions",
+                        format=".2f",
+                    ),
+                    alt.Tooltip(
+                        "production_rating:Q",
+                        title="Adjusted rating",
+                        format="+.2f",
+                    ),
+                    alt.Tooltip(
+                        "production_ci_lower:Q",
+                        title="95% CI lower",
+                        format="+.2f",
+                    ),
+                    alt.Tooltip(
+                        "production_ci_upper:Q",
+                        title="95% CI upper",
+                        format="+.2f",
+                    ),
+                ],
+            )
+        )
+
+        zero_line = (
+            alt.Chart(pd.DataFrame({"zero": [0]}))
+            .mark_rule(
+                color="#777777",
+                strokeDash=[4, 4],
+            )
+            .encode(x="zero:Q")
+        )
+
+        interval_chart = (
+            zero_line + intervals + estimates
+        ).properties(
+            height=max(300, 35 * len(lineup_chart))
+        )
+
+        st.altair_chart(
+            interval_chart,
+            use_container_width=True,
+        )
+
+        st.caption(
+            "Dots show sample-adjusted net ratings. Horizontal lines show "
+            "saved 95% game-level bootstrap confidence intervals. Wider "
+            "intervals indicate greater uncertainty. Missing intervals "
+            "mean there was insufficient bootstrap support. These intervals "
+            "describe estimation uncertainty, not future-game prediction ranges."
+        )
+
 st.divider()
 
+
+# Scenario recommendations and player filters.
+st.header("Recommended Five-Player Lineups")
+
+st.write(
+    "Explore the top lineup recommendations for the selected team "
+    "across five game situations."
+)
+
+scenario_labels = {
+    "balanced": "Balanced",
+    "offensive": "Offensive",
+    "defensive": "Defensive",
+    "closing": "Closing",
+    "small_ball": "Small ball",
+}
+
+selected_scenario = st.selectbox(
+    "Choose a game situation",
+    options=list(scenario_labels),
+    format_func=lambda scenario: scenario_labels[scenario],
+    key="recommendation_scenario",
+)
+
+optimization_players_df = run_query(
+    """
+    SELECT
+        player_id,
+        full_name
+    FROM vw_available_optimization_players
+    WHERE team_id = %s
+    ORDER BY full_name, player_id;
+    """,
+    (selected_team_id,),
+)
+
+player_labels = {
+    int(row["player_id"]): row["full_name"]
+    for row in optimization_players_df.to_dict("records")
+}
+
+required_player_ids = st.multiselect(
+    "Players every recommended lineup must include",
+    options=list(player_labels),
+    format_func=player_labels.get,
+    key=f"required_lineup_players_{selected_team_id}",
+)
+
+excluded_player_ids = st.multiselect(
+    "Players to exclude from recommendations",
+    options=list(player_labels),
+    format_func=player_labels.get,
+    key=f"excluded_lineup_players_{selected_team_id}",
+)
+
+conflicting_player_ids = (
+    set(required_player_ids) & set(excluded_player_ids)
+)
+
+recommendations_df = pd.DataFrame()
+
+if conflicting_player_ids:
+    st.warning(
+        "A player cannot be both required and excluded. "
+        "Remove the player from one of the selections."
+    )
+
+elif len(required_player_ids) > 5:
+    st.warning(
+        "A lineup contains five players. "
+        "Select no more than five required players."
+    )
+
+else:
+    conditions = [
+        "team_id = %s",
+        "scenario = %s",
+        "meets_core_constraints = TRUE",
+        "meets_scenario_constraints = TRUE",
+    ]
+
+    query_parameters = [
+        int(selected_team_id),
+        selected_scenario,
+    ]
+
+    player_columns = ", ".join(
+        f"player_{number}_id"
+        for number in range(1, 6)
+    )
+
+    for player_id in required_player_ids:
+        conditions.append(
+            f"%s IN ({player_columns})"
+        )
+        query_parameters.append(int(player_id))
+
+    for player_id in excluded_player_ids:
+        conditions.append(
+            f"%s NOT IN ({player_columns})"
+        )
+        query_parameters.append(int(player_id))
+
+    recommendations_query = f"""
+    SELECT
+        scenario_rank,
+        player_names,
+        lineup_score,
+        historical_possessions,
+        historical_confidence,
+        pair_chemistry_score
+    FROM lineup_scenario_scores
+    WHERE {" AND ".join(conditions)}
+    ORDER BY scenario_rank ASC, lineup_key ASC
+    LIMIT 10;
+    """
+
+    recommendations_df = run_query(
+        recommendations_query,
+        tuple(query_parameters),
+    )
+
+    if not recommendations_df.empty:
+        recommendations_df["scenario_rank"] = range(
+            1,
+            len(recommendations_df) + 1,
+        )
+
+if recommendations_df.empty:
+    st.info(
+        "No eligible lineups match your team, scenario, "
+        "and player filters."
+    )
+
+else:
+    numeric_columns = [
+        "lineup_score",
+        "historical_possessions",
+        "pair_chemistry_score",
+    ]
+
+    for column in numeric_columns:
+        recommendations_df[column] = pd.to_numeric(
+            recommendations_df[column],
+            errors="coerce",
+        )
+
+    recommendations_display = recommendations_df.rename(
+        columns={
+            "scenario_rank": "Rank",
+            "player_names": "Lineup",
+            "lineup_score": "Lineup score",
+            "historical_possessions": "Historical possessions",
+            "historical_confidence": "Historical confidence",
+            "pair_chemistry_score": "Pair chemistry",
+        }
+    ).round(2)
+
+    st.dataframe(
+        recommendations_display,
+        hide_index=True,
+        use_container_width=True,
+    )
+
+    st.caption(
+        "Lineup scores range from 0 to 100 within each team and "
+        "game situation. They are relative rankings, not win probabilities. "
+        "Historical possessions describe the exact five-player lineup."
+    )
+
+    st.download_button(
+        label="Download lineup recommendations",
+        data=recommendations_display.to_csv(index=False),
+        file_name=(
+            f"{selected_abbreviation.lower()}_"
+            f"{selected_scenario}_recommendations.csv"
+        ),
+        mime="text/csv",
+        key="download_lineup_recommendations",
+    )
+
+st.divider()
+
+
+# Teammate combinations.
 st.header("Teammate Combinations")
+
 st.write(
     "Identify which two-player combinations produced the strongest "
     "net ratings while sharing the court."
 )
-
 
 minimum_pair_minutes = st.sidebar.slider(
     "Minimum teammate minutes",
@@ -996,7 +1312,6 @@ minimum_pair_minutes = st.sidebar.slider(
     step=25,
 )
 
-
 maximum_pairs = st.sidebar.slider(
     "Number of teammate pairs",
     min_value=5,
@@ -1004,6 +1319,7 @@ maximum_pairs = st.sidebar.slider(
     value=10,
     step=5,
 )
+
 pair_query = """
 SELECT
     pa.full_name AS player_a,
@@ -1039,6 +1355,7 @@ pair_df = run_query(
         minimum_pair_minutes,
     ),
 )
+
 if pair_df.empty:
     st.warning(
         "No teammate pairs meet the selected minimum-minute requirement."
@@ -1056,10 +1373,9 @@ else:
     ).astype(float).round(2)
 
     pair_df["Pair"] = (
-        pair_df["player_a"]
-        + " + "
-        + pair_df["player_b"]
+        pair_df["player_a"] + " + " + pair_df["player_b"]
     )
+
     st.dataframe(
         pair_df[
             [
@@ -1076,6 +1392,7 @@ else:
         hide_index=True,
         use_container_width=True,
     )
+
     st.subheader("Teammate Net Rating")
 
     chart = (
@@ -1112,18 +1429,19 @@ else:
         )
     )
 
-    st.altair_chart(
-        chart,
-        use_container_width=True,
-    )
+    st.altair_chart(chart, use_container_width=True)
 
 st.divider()
 
+
+# Player shot map.
 st.header("Player Shot Map")
+
 st.write(
     "Select a player to view where their shots were attempted "
     "and whether each shot was made or missed."
 )
+
 shot_players_query = """
 SELECT DISTINCT
     p.player_id,
@@ -1182,7 +1500,9 @@ player_shots_df = run_query(
 )
 
 if player_shots_df.empty:
-    st.warning("No shot-location data are available for this player.")
+    st.warning(
+        "No shot-location data are available for this player."
+    )
 
 else:
     player_shots_df["loc_x"] = pd.to_numeric(
@@ -1197,9 +1517,7 @@ else:
         player_shots_df["shot_distance"]
     ).astype(float)
 
-    player_shots_df["Result"] = player_shots_df[
-        "shot_made"
-    ].map(
+    player_shots_df["Result"] = player_shots_df["shot_made"].map(
         {
             1: "Made",
             0: "Missed",
@@ -1301,17 +1619,19 @@ else:
         shot_map,
         use_container_width=True,
     )
+
 st.divider()
 
+
+# Downloads.
 st.header("Download Dashboard Results")
+
 st.write(
     "Download the filtered results for additional analysis "
     "or portfolio documentation."
 )
 
-
 download_column1, download_column2, download_column3 = st.columns(3)
-
 
 with download_column1:
     st.download_button(
@@ -1334,16 +1654,15 @@ with download_column1:
         disabled=zone_df.empty,
     )
 
-
     st.download_button(
-    label="Download player impact",
-    data=player_impact_df.to_csv(index=False),
-    file_name=(
-        f"{selected_abbreviation.lower()}_player_impact.csv"
-    ),
-    mime="text/csv",
-    disabled=player_impact_df.empty,
-)
+        label="Download player impact",
+        data=player_impact_df.to_csv(index=False),
+        file_name=(
+            f"{selected_abbreviation.lower()}_player_impact.csv"
+        ),
+        mime="text/csv",
+        disabled=player_impact_df.empty,
+    )
 
     st.download_button(
         label="Download lineup performance",
@@ -1354,7 +1673,6 @@ with download_column1:
         mime="text/csv",
         disabled=lineup_df.empty,
     )
-
 
 with download_column3:
     st.download_button(
@@ -1380,6 +1698,8 @@ with download_column3:
 
 st.divider()
 
+
+# Methodology.
 with st.expander("Methodology and limitations"):
     st.markdown(
         """
@@ -1391,8 +1711,8 @@ with st.expander("Methodology and limitations"):
 
         ### Expected-shot model
 
-        Expected shooting results come from a baseline logistic-regression
-        model using:
+        Expected shooting results come from the production location-based
+        Random Forest model using:
 
         - Shot distance
         - Horizontal and vertical court coordinates
@@ -1423,6 +1743,22 @@ with st.expander("Methodology and limitations"):
         minutes or possessions. Use the sidebar filters to increase the
         minimum sample requirements.
 
+        ### Historical lineup rankings
+
+        Sample-adjusted rankings use the saved team-shrunk net rating and
+        require at least 100 estimated possessions. Raw ratings remain
+        available in the ranking selector. The saved 95% confidence intervals
+        come from game-level bootstrap samples and describe estimation
+        uncertainty rather than future-game prediction ranges.
+
+        ### Lineup recommendations
+
+        The optimizer combines player-based scenario scores, historical
+        lineup evidence, and teammate-pair evidence. Required-player and
+        excluded-player filters search all eligible scored candidates.
+        Scores are relative to the selected team and scenario and are not
+        win probabilities. Availability reflects the saved dataset.
+
         ### Project scope
 
         This version covers the Houston Rockets and Oklahoma City Thunder
@@ -1440,15 +1776,6 @@ st.caption(
 
 with st.sidebar:
     st.divider()
-
-    st.caption(
-        "Data: NBA.com Stats via nba_api"
-    )
-
-    st.caption(
-        "Season: 2024–25 Regular Season"
-    )
-
-    st.caption(
-        "Teams: HOU and OKC"
-    )
+    st.caption("Data: NBA.com Stats via nba_api")
+    st.caption("Season: 2024–25 Regular Season")
+    st.caption("Teams: HOU and OKC")

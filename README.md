@@ -20,6 +20,8 @@ The project supports:
 
 ## Public demo (Phase 6)
 
+Demo Link: https://aymo29-nba-analytics-project-dashboardapp-codexpublic-de-oll1jp.streamlit.app/
+
 The dashboard runs from a committed, read-only SQLite snapshot. No MySQL server,
 credentials, live NBA requests, or model training are required for visitors.
 

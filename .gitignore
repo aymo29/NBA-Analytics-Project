@@ -9,3 +9,7 @@ venv/
 .vscode/
 data/processed/*.joblib
 *.log
+
+# Rebuilt release payloads; public demo ships a verified compressed snapshot.
+data/processed/lineup_model_releases/
+data/dashboard/*.sqlite

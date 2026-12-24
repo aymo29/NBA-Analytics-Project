@@ -1,0 +1,12 @@
+[global]
+developmentMode = false
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+base = "dark"
+primaryColor = "#f97316"

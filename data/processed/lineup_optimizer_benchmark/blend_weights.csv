@@ -1,0 +1,4 @@
+feature,weight_name,learned_weight,bootstrap_mean,bootstrap_std,bootstrap_ci_lower,bootstrap_ci_upper,bootstrap_samples
+weighted_z_score,base_weight,0.24493600,0.19853600,0.12064800,0.00000000,0.42651900,500
+historical_evidence_z,history_weight,0.50411500,0.56660900,0.27273800,0.05207700,1.00000000,500
+pair_chemistry_z,pair_weight,0.25094900,0.23485500,0.20073000,0.00000000,0.58421500,500

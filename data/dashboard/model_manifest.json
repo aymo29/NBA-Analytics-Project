@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "model_name": "lineup_optimizer",
+  "model_version": "2.0-training-only-shots",
+  "release_id": "lineup-v2-519ed616f311e93c",
+  "snapshot_as_of": "2025-04-13",
+  "blend_weights": {
+    "base": 0.24493602862090583,
+    "history": 0.5041145970997064,
+    "pair": 0.25094937427938785
+  },
+  "weight_learning_blocks": {
+    "development": {
+      "games": 94,
+      "start": "2024-10-23",
+      "end": "2025-02-03"
+    },
+    "middle": {
+      "games": 32,
+      "start": "2025-02-04",
+      "end": "2025-03-10"
+    },
+    "final": {
+      "games": 33,
+      "start": "2025-03-12",
+      "end": "2025-04-13"
+    }
+  },
+  "runtime": {
+    "python": "3.12.16",
+    "numpy": "2.3.5",
+    "pandas": "2.2.3"
+  },
+  "source_sha256": {
+    "data/processed/lineup_optimizer_benchmark/metadata.json": "7f5d02fc1e88563685ba3704c190c9349a48bb912716e846a3d2fa070a1affc4",
+    "data/processed/lineup_optimizer_benchmark/blend_weights.csv": "6fd42f9892af7927ce62e0028cbe977693f82fc89d7da699205289fcc55efe80",
+    "data/processed/lineup_candidates.csv": "6eed163cfb432122d862d1463c14cfc59ee85f9580a116c42253757ae3215d17",
+    "data/processed/lineup_candidate_evidence.csv": "701d3eda88efeb40f45fab38d176bd42b5d1eca37ad00c9b1c75c2c2d0aec2a3",
+    "data/processed/player_optimization_features.csv": "6327f12dcf73b77178ff47d628cec5e980c0556ec92f7d9ddb6a667f19725d35",
+    "data/raw/games.csv": "35a8fd62547833bac8e25ee18fc4938a2a8e4eff2a595fa560bf4df2be3a101a",
+    "src/modeling/build_lineup_release.py": "6aa9e3887a426d3b453be77c6dddba3b7502cfbc2104911258635bcbc99ae2fa",
+    "src/modeling/optimize_lineups.py": "150a45938c124cab8e7199428814dd26ca41f0dd6d195be2c89267633571979d"
+  },
+  "artifact_sha256": {
+    "lineup_blend_learned_weights.csv": "8812711d4f0d0a6bfdafb0385656afa4a9dfa9ebe66fdfe75b2ce358357e1b25",
+    "lineup_recommendations.csv": "4d74ed72f9c88ecf5cb570a0fe26fa679eb7e24b034eb322c9abb802445c8720",
+    "lineup_scenario_scores.csv": "125f30fa7c1ece810859dc69913159f4e99ce32c3a5c77e28b4178985dca38ad",
+    "player_optimization_features.csv": "6327f12dcf73b77178ff47d628cec5e980c0556ec92f7d9ddb6a667f19725d35"
+  },
+  "scored_rows": 26410,
+  "recommendation_rows": 100,
+  "ranking_policy": "Existing scenario constraints and profiles; frozen v2 evidence blend.",
+  "evaluation_policy": "Final outcomes did not select release weights or the production method."
+}

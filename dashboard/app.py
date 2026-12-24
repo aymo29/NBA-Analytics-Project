@@ -1,26 +1,18 @@
 from pathlib import Path
 import sys
+import sqlite3
 
 import altair as alt
-import mysql.connector
 import pandas as pd
 import streamlit as st
-from mysql.connector import Error
 
 
 # Locate the src folder.
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-SRC_DIR = PROJECT_ROOT / "src"
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-if str(SRC_DIR) not in sys.path:
-    sys.path.insert(0, str(SRC_DIR))
-
-from config import (
-    MYSQL_DATABASE,
-    MYSQL_HOST,
-    MYSQL_PORT,
-    MYSQL_USER,
-)
+from dashboard.data_access import run_query, snapshot_info
 
 
 st.set_page_config(
@@ -35,51 +27,20 @@ st.caption(
 )
 
 
-# Database connection.
-with st.sidebar:
-    st.header("Database Connection")
-    mysql_password = st.text_input(
-        "MySQL password",
-        type="password",
-    )
-
-if not mysql_password:
-    st.info("Enter your MySQL root password in the sidebar to connect.")
-    st.stop()
-
-
-@st.cache_resource
-def get_database_connection(password):
-    return mysql.connector.connect(
-        host=MYSQL_HOST,
-        port=MYSQL_PORT,
-        user=MYSQL_USER,
-        password=password,
-        database=MYSQL_DATABASE,
-    )
-
-
+# The public demo reads a prepared snapshot and requires no database login.
 try:
-    connection = get_database_connection(mysql_password)
-
-    if connection.is_connected():
-        st.sidebar.success("Database connected")
-
-except Error as error:
-    st.error(f"Database connection failed: {error}")
+    model_info = snapshot_info()
+except (OSError, ValueError, sqlite3.Error, pd.errors.DatabaseError) as error:
+    st.error(f"The public dashboard snapshot could not be loaded: {error}")
+    st.code("python -m src.export_dashboard_snapshot", language="bash")
     st.stop()
 
-
-def run_query(query, parameters=None):
-    cursor = connection.cursor(dictionary=True)
-
-    try:
-        cursor.execute(query, parameters or ())
-        rows = cursor.fetchall()
-        return pd.DataFrame(rows)
-
-    finally:
-        cursor.close()
+st.sidebar.success("Read-only public demo")
+st.sidebar.caption(f"Model: {model_info['model_version']}")
+st.caption(
+    f"Snapshot as of {model_info['snapshot_as_of']} | "
+    f"Release {model_info['release_id']}"
+)
 
 
 # Team selection.
@@ -132,7 +93,8 @@ summary = summary_df.iloc[0]
 
 st.header(f"{selected_team_name} Season Overview")
 
-column1, column2, column3, column4, column5, column6 = st.columns(6)
+column1, column2, column3 = st.columns(3)
+column4, column5, column6 = st.columns(3)
 
 column1.metric(
     "Games",
@@ -253,7 +215,7 @@ else:
             }
         ),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
 
     st.subheader("Actual vs. Expected Field-Goal Percentage")
@@ -284,7 +246,7 @@ else:
                 "Percentage:Q",
                 title="Field-goal percentage",
                 axis=alt.Axis(format=".1%"),
-                scale=alt.Scale(domain=[0, 0.7]),
+                scale=alt.Scale(domain=[0, 1]),
             ),
             color=alt.Color(
                 "Metric:N",
@@ -305,7 +267,7 @@ else:
         )
     )
 
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, width="stretch")
 
 st.divider()
 
@@ -398,7 +360,7 @@ else:
             }
         ),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
 
     st.subheader("Actual vs. Expected Points per Shot")
@@ -443,7 +405,7 @@ else:
         )
     )
 
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, width="stretch")
 
 st.divider()
 
@@ -542,9 +504,8 @@ else:
         player_impact_df["on_off_net_rating_swing"].idxmax()
     ]
 
-    metric_column1, metric_column2, metric_column3, metric_column4 = (
-        st.columns(4)
-    )
+    metric_column1, metric_column2 = st.columns(2)
+    metric_column3, metric_column4 = st.columns(2)
 
     metric_column1.metric(
         "Players shown",
@@ -607,7 +568,7 @@ else:
             }
         ),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
 
     st.subheader("Impact Metric Comparison")
@@ -699,7 +660,7 @@ else:
 
     st.altair_chart(
         impact_chart,
-        use_container_width=True,
+        width="stretch",
     )
 
     st.caption(
@@ -903,7 +864,7 @@ else:
             }
         ).round(2),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
 
     def shorten_lineup(lineup):
@@ -1003,7 +964,7 @@ else:
 
     st.altair_chart(
         chart,
-        use_container_width=True,
+        width="stretch",
     )
 
     if use_adjusted_rankings:
@@ -1099,7 +1060,7 @@ else:
 
         st.altair_chart(
             interval_chart,
-            use_container_width=True,
+            width="stretch",
         )
 
         st.caption(
@@ -1273,7 +1234,7 @@ else:
     st.dataframe(
         recommendations_display,
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
 
     st.caption(
@@ -1390,7 +1351,7 @@ else:
             }
         ),
         hide_index=True,
-        use_container_width=True,
+        width="stretch",
     )
 
     st.subheader("Teammate Net Rating")
@@ -1429,7 +1390,7 @@ else:
         )
     )
 
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, width="stretch")
 
 st.divider()
 
@@ -1617,7 +1578,7 @@ else:
 
     st.altair_chart(
         shot_map,
-        use_container_width=True,
+        width="stretch",
     )
 
 st.divider()
@@ -1719,6 +1680,10 @@ with st.expander("Methodology and limitations"):
         - Two-point or three-point shot type
         - NBA shot-zone classifications
         - Shot action type
+
+        Historical shooting comparisons use the full-season production fit.
+        Chronological benchmark evaluation refits the shot model using each
+        training period only.
 
         Player identity is excluded from the model. This allows actual
         shooting results to be compared with the difficulty and location

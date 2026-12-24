@@ -1,0 +1,31 @@
+{
+  "snapshot_schema": 1,
+  "model_version": "2.0-training-only-shots",
+  "release_id": "lineup-v2-519ed616f311e93c",
+  "snapshot_as_of": "2025-04-13",
+  "blend_weights": {
+    "base": 0.24493602862090583,
+    "history": 0.5041145970997064,
+    "pair": 0.25094937427938785
+  },
+  "benchmark_metadata_sha256": "7f5d02fc1e88563685ba3704c190c9349a48bb912716e846a3d2fa070a1affc4",
+  "benchmark_weights_sha256": "6fd42f9892af7927ce62e0028cbe977693f82fc89d7da699205289fcc55efe80",
+  "tables": {
+    "teams": 30,
+    "players": 5103,
+    "game_teams": 164,
+    "shots": 15259,
+    "shot_expected_values": 15259,
+    "lineup_stints": 4972,
+    "lineup_stint_players": 24860,
+    "lineup_analysis": 1142,
+    "player_impact_metrics": 37,
+    "player_optimization_features": 37,
+    "lineup_blend_learned_weights": 3,
+    "lineup_scenario_scores": 26410,
+    "lineup_recommendations": 100,
+    "lineup_benchmark_metrics": 216,
+    "vw_lineup_performance": 1142
+  },
+  "database_sha256": "06a0e38a0e396a6bec659d504d54aa5f6aff988318db759de2b457467ee87524"
+}

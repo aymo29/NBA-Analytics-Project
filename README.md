@@ -1,4 +1,4 @@
-# NBA Analytics MySQL Database
+# NBA Analytics Dashboard and Pipeline
 
 This project builds an NBA analytics pipeline and relational MySQL database for the **Houston Rockets (HOU)** and **Oklahoma City Thunder (OKC)** during the **2024–25 regular season**.
 
@@ -17,6 +17,92 @@ The project supports:
 - Positive-Ridge learning of production blend weights
 - MySQL reporting views
 - An interactive Streamlit dashboard
+
+## Public demo (Phase 6)
+
+The dashboard runs from a committed, read-only SQLite snapshot. No MySQL server,
+credentials, live NBA requests, or model training are required for visitors.
+
+```bash
+python -m pip install -r dashboard/requirements.txt
+python -m streamlit run dashboard/app.py
+```
+
+To publish on Streamlit Community Cloud, select this repository, branch
+`codex/public-demo-v2`, and entrypoint `dashboard/app.py`. Choose Python 3.12.
+The dashboard folder has its own lightweight requirements file.
+
+Docker is also supported:
+
+```bash
+docker build -t nba-analytics-demo .
+docker run --rm -p 8501:8501 nba-analytics-demo
+```
+
+The public dashboard displays its model version, release ID, and data date.
+`data/dashboard/snapshot_manifest.json` fingerprints the database;
+`model_manifest.json` records the frozen coefficients, source fingerprints,
+and build environment. The compressed snapshot is verified before opening
+in SQLite read-only mode. Each query closes its connection.
+
+After an intentional data or code update, rebuild locally:
+
+```bash
+python -m pip install -r requirements.txt
+python -m src.modeling.build_lineup_release
+python -m src.export_dashboard_snapshot
+python -m unittest discover -s tests
+```
+
+Commit the compressed snapshot and both manifests together. Model release
+payloads are regenerated locally and are excluded from Git. Existing legacy
+MySQL loaders remain available for analysis; the public dashboard uses the snapshot.
+
+GitHub Actions runs tests, dashboard interactions, snapshot rebuilding, Python
+compilation, a container build, and an HTTP health check on pushes and pull requests.
+The Monday schedule repeats these checks on the default branch after merge.
+This dataset is a frozen 2024–25 season: scheduled checks do not ingest current
+NBA games, retrain against the inspected final block, or silently change the public model.
+Exports log table counts and release metadata for troubleshooting.
+
+### Corrected version 2 benchmark
+
+The public dashboard uses `2.0-training-only-shots`. The expected-shot model
+is fitted within each training period for the chronological benchmark.
+Middle-block data chooses the blend and error-unit calibration, which are
+frozen before the final reporting block. The older Phase 5 statistics below
+are retained as historical results and used expected-shot features fitted on
+the full season; they are superseded by this corrected re-evaluation.
+
+| Frozen component | Weight |
+|---|---:|
+| Base scenario | 0.244936 |
+| Historical evidence | 0.504115 |
+| Pair chemistry | 0.250949 |
+
+On the identical final sample of **7 distinct lineups / 28 lineup–scenario rows**:
+
+| Method | Weighted MAE | Weighted RMSE |
+|---|---:|---:|
+| Raw history | 13.4812 | 18.3219 |
+| Team-shrunk history | 11.7173 | 17.6777 |
+| Phase 4 production | 18.7424 | 20.8868 |
+| Sum of ridge APM | 17.3871 | 19.2771 |
+| Base scenario | 17.1278 | 20.6344 |
+| Learned blend | 17.3873 | 22.1807 |
+
+Shrinkage has lower error on this small shared sample. The blend is retained
+with the feature-boundary correction; the final results did not choose a new
+production winner. These results do not establish causal lineup improvements.
+Unplayed recommendations have unknown outcomes. The final period has already
+been inspected, so future model selection needs a later season or nested evaluation.
+See the Model Validation page for coverage, confidence intervals, top-five
+recommendation checks, stability, and downloadable reports.
+
+The original plan lists six scenarios but defines five: balanced, offensive,
+defensive, closing, and small ball. All five are implemented. Six meaningful
+zero-duration lineup stints are retained because scoring or possession events
+occurred at the same game-clock timestamp; five-player membership is still enforced.
 
 ## Current dataset
 
@@ -546,7 +632,7 @@ feature construction:
 |---|---:|---|---|
 | Development | 94 | 2024-10-23 to 2025-02-03 | Build component estimates |
 | Blend learning | 32 | 2025-02-04 to 2025-03-10 | Learn blend weights |
-| Final untouched test | 33 | 2025-03-12 to 2025-04-13 | Final evaluation only |
+| Final reporting block (legacy) | 33 | 2025-03-12 to 2025-04-13 | Final evaluation only |
 
 The learning dataset contains **54 reliable scenario rows** representing
 **13 distinct lineups**. Possession weights are capped at 250 so one
@@ -565,9 +651,8 @@ The frozen normalized weights are:
 | Historical lineup evidence | 0.597500 | 0.130650 | 1.000000 |
 | Teammate-pair chemistry | 0.250182 | 0.000000 | 0.562216 |
 
-The wide intervals are important: the learned blend performed best on the
-untouched block, but the exact coefficient values remain uncertain because
-only a small number of lineups accumulated reliable future possessions.
+These are legacy results. The corrected version 2 benchmark at the top of
+this README supersedes them; coefficient uncertainty remains substantial.
 
 ### Chronological validation results
 
@@ -727,7 +812,7 @@ The Phase 5 load includes:
 ## Run the dashboard
 
 ```bash
-streamlit run dashboard/app.py
+python -m streamlit run dashboard/app.py
 ```
 
 The dashboard includes:
@@ -783,8 +868,8 @@ causal estimates or guaranteed future performance.
 - One global blend is shared across teams and scenarios.
 - The optimizer ranks five-player units but does not allocate rotation
   minutes.
-- The final validation block contains only 33 games and should remain
-  untouched when experimenting with new features.
+- The final reporting block contains only 33 games and has already been inspected.
+  Use new data or nested evaluation for future model selection.
 
 Future extensions could add opponent-specific matchups, live availability,
 multi-season training data, full ten-player RAPM, and rotation-minute

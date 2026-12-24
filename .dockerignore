@@ -1,0 +1,10 @@
+.git
+__pycache__
+**/__pycache__
+*.pyc
+.env
+*.env
+data/dashboard/*.sqlite
+data/processed/lineup_model_releases
+.venv
+venv

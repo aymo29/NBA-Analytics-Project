@@ -1,0 +1,44 @@
+name: Project checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '20 9 * * 1'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            dashboard/requirements.txt
+      - name: Install project and dashboard dependencies
+        run: python -m pip install -r requirements.txt -r dashboard/requirements.txt
+      - name: Verify committed data and all tests
+        run: python -m unittest discover -s tests
+      - name: Compile Python files
+        run: python -m compileall -q dashboard src tests
+      - name: Rebuild frozen model release and public snapshot
+        run: |
+          python -m src.modeling.build_lineup_release
+          python -m src.export_dashboard_snapshot
+          python -m unittest discover -s tests -p 'test_dashboard*.py'
+      - name: Build dashboard container
+        run: docker build -t nba-analytics-demo .
+      - name: Check container health
+        run: |
+          docker run -d --name nba-demo -p 8501:8501 nba-analytics-demo
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://localhost:8501/_stcore/health; then exit 0; fi
+            sleep 2
+          done
+          docker logs nba-demo
+          exit 1

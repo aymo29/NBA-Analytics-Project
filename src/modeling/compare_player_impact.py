@@ -571,6 +571,8 @@ def create_comparison_plot(
         comparison["meets_threshold"]
     ].copy()
 
+    qualified = qualified.nlargest(30, "consensus_score")
+
     qualified = qualified.sort_values(
         "consensus_score",
         ascending=True,
@@ -690,24 +692,6 @@ def create_comparison_plot(
         zorder=2,
     )
 
-    legend_handles = [
-        Patch(
-            facecolor=TEAM_COLORS["HOU"],
-            label="Houston Rockets",
-        ),
-        Patch(
-            facecolor=TEAM_COLORS["OKC"],
-            label="Oklahoma City Thunder",
-        ),
-    ]
-
-    fig.legend(
-        handles=legend_handles,
-        loc="upper center",
-        ncol=2,
-        frameon=False,
-        bbox_to_anchor=(0.5, 0.965),
-    )
 
     fig.suptitle(
         "Player Impact Metric Comparison\n"

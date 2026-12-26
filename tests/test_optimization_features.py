@@ -117,7 +117,9 @@ class OptimizationFeatureTests(unittest.TestCase):
             & eligible_ids
         )
 
-        self.assertEqual(actual_ids, expected_ids)
+        self.assertTrue(expected_ids.issubset(actual_ids))
+        data_driven_ids = set(self.features.loc[self.features["data_driven_ball_handler_candidate"], "player_id"].astype(int))
+        self.assertEqual(actual_ids, expected_ids | data_driven_ids)
 
     def test_capable_shooters_meet_thresholds(
         self,

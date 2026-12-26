@@ -19,7 +19,9 @@ class DashboardAppTests(unittest.TestCase):
     def test_team_and_scenario_navigation(self):
         app = self.app("dashboard/app.py")
         self.assert_clean(app)
-        for team in ["Houston Rockets", "Oklahoma City Thunder"]:
+        team_options = next(item for item in app.selectbox if item.label == "Select a team").options
+        self.assertEqual(len(team_options), 30)
+        for team in team_options:
             next(item for item in app.selectbox if item.label == "Select a team").set_value(team)
             app.run(timeout=60)
             for scenario in ["balanced", "offensive", "defensive", "closing", "small_ball"]:
@@ -42,7 +44,8 @@ class DashboardAppTests(unittest.TestCase):
         app = self.app("dashboard/pages/2_Model_Validation.py")
         self.assert_clean(app)
         self.assertTrue(any("corrected" in item.value.lower() for item in app.success))
-        for team in ["ALL", "HOU", "OKC"]:
+        from src.config import TEAM_ABBREVIATIONS
+        for team in ["ALL", *TEAM_ABBREVIATIONS]:
             next(item for item in app.selectbox if item.label == "Team").set_value(team)
             for scenario in ["ALL", "balanced", "offensive", "defensive", "closing", "small_ball"]:
                 next(item for item in app.selectbox if item.label == "Scenario").set_value(scenario)

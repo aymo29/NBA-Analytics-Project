@@ -1,8 +1,10 @@
-"""Prepare a versioned v2 lineup release without changing the live database."""
+"""Prepare a versioned all-team lineup release without changing the live database."""
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import shutil
 import json
 import platform
 from pathlib import Path
@@ -10,6 +12,8 @@ import tempfile
 
 import numpy as np
 import pandas as pd
+
+from src.config import LINEUP_MODEL_VERSION
 
 from src.modeling.optimize_lineups import (
     build_recommendations, load_candidates, score_scenarios,
@@ -20,7 +24,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROCESSED = PROJECT_ROOT / "data/processed"
 BENCHMARK = PROCESSED / "lineup_optimizer_benchmark"
 RELEASES = PROCESSED / "lineup_model_releases"
-MODEL_VERSION = "2.0-training-only-shots"
+MODEL_VERSION = LINEUP_MODEL_VERSION
 TOP_N = 10
 COMPONENTS = {
     "base": ("weighted_z_score", "base_score_contribution", "base_weight"),
@@ -41,7 +45,7 @@ def read_benchmark(directory=BENCHMARK):
     metadata = json.loads((directory / "metadata.json").read_text())
     summary = pd.read_csv(directory / "blend_weights.csv")
     if not isinstance(metadata, dict) or metadata.get("benchmark_version") != MODEL_VERSION:
-        raise ValueError("Run the corrected version 2 benchmark before preparing a release.")
+        raise ValueError("Run the corrected version 3 all-team benchmark before preparing a release.")
     weights = metadata.get("blend_weights", {})
     if set(weights) != set(COMPONENTS):
         raise ValueError("Benchmark metadata must contain base, history, and pair weights.")
@@ -86,7 +90,7 @@ def read_benchmark(directory=BENCHMARK):
 
 
 def reweight_scores(scored, weights):
-    """Apply frozen v2 blend coefficients and rebuild all within-scenario ranks."""
+    """Apply frozen all-team blend coefficients and rebuild all within-scenario ranks."""
     values = np.array([weights[key] for key in COMPONENTS], dtype=float)
     if not np.isfinite(values).all() or (values < 0).any() or not np.isclose(values.sum(), 1.0):
         raise ValueError("Invalid production blend weights.")
@@ -167,11 +171,19 @@ def main():
         PROCESSED / "lineup_candidates.csv", PROCESSED / "lineup_candidate_evidence.csv",
         PROCESSED / "player_optimization_features.csv", PROJECT_ROOT / "data/raw/games.csv",
         Path(__file__), PROJECT_ROOT / "src/modeling/optimize_lineups.py",
+        PROJECT_ROOT / "src/config.py",
+        PROJECT_ROOT / "src/modeling/build_optimization_features.py",
+        PROCESSED / "lineup_analysis.csv", PROCESSED / "player_impact_metrics.csv",
+        PROJECT_ROOT / "data/raw/lineup_stints.csv",
+        PROJECT_ROOT / "data/raw/lineup_stint_players.csv",
+        PROJECT_ROOT / "data/raw/player_game_boxscores.csv",
+        PROJECT_ROOT / "data/raw/shots.csv",
+        PROJECT_ROOT / "data/raw/shot_expected_values.csv",
     ]
     sources = {str(path.resolve().relative_to(PROJECT_ROOT)): sha256(path) for path in source_paths}
     runtime = {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__}
     identity = json.dumps({"sources": sources, "runtime": runtime}, sort_keys=True).encode()
-    release_id = "lineup-v2-" + hashlib.sha256(identity).hexdigest()[:16]
+    release_id = "lineup-v3-" + hashlib.sha256(identity).hexdigest()[:16]
     games = pd.read_csv(PROJECT_ROOT / "data/raw/games.csv")
     as_of = pd.to_datetime(games["game_date"]).max().date().isoformat()
     RELEASES.mkdir(parents=True, exist_ok=True)
@@ -198,12 +210,22 @@ def main():
                 "weight_learning_blocks": benchmark["blocks"], "runtime": runtime,
                 "source_sha256": sources, "artifact_sha256": artifacts,
                 "scored_rows": len(scored), "recommendation_rows": len(recommendations),
-                "ranking_policy": "Existing scenario constraints and profiles; frozen v2 evidence blend.",
+                "ranking_policy": "Existing scenario constraints and profiles; frozen all-team evidence blend.",
                 "evaluation_policy": "Final outcomes did not select release weights or the production method.",
             }
             (payload / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
             verify_snapshot(payload)
             payload.rename(destination)
+    # Portable current results stay small enough for GitHub. Full release CSVs
+    # remain reproducible local intermediates rather than stale public files.
+    with (destination / "lineup_scenario_scores.csv").open("rb") as source:
+        with (PROCESSED / "lineup_scenario_scores.csv.gz").open("wb") as target:
+            with gzip.GzipFile(filename="", mode="wb", fileobj=target, compresslevel=6, mtime=0) as compressed:
+                shutil.copyfileobj(source, compressed)
+    shutil.copyfile(destination / "lineup_recommendations.csv", PROCESSED / "lineup_recommendations.csv")
+    obsolete = PROCESSED / "lineup_scenario_scores.csv"
+    if obsolete.exists():
+        obsolete.unlink()
     pointer = {"status": "prepared", "release_id": release_id,
                "manifest": str((destination / "manifest.json").relative_to(PROJECT_ROOT))}
     temporary_pointer = RELEASES / "prepared.tmp"

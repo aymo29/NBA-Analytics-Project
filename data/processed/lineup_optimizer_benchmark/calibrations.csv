@@ -1,7 +1,7 @@
 method,rows,distinct_lineups,slope,intercept,status
-raw_history,43,10,0.25948110,1.31407825,affine
-shrunk_history,43,10,1.11079324,-0.56026018,affine
-phase4_production,13,3,2.59443705,2.98606305,affine
-sum_ridge_apm,54,13,1.45296214,3.02530708,affine
-base_scenario,54,13,8.12586158,2.64104282,affine
-learned_blend,54,13,8.70524463,-7.77545009,affine
+raw_history,508,127,0.00000000,0.64475501,constant_fallback
+shrunk_history,510,128,0.07091854,0.56128570,affine
+phase4_production,167,37,0.28753671,-0.29641439,affine
+sum_ridge_apm,604,153,0.54772293,-0.26919844,affine
+base_scenario,604,153,3.13828897,0.31606254,affine
+learned_blend,604,153,2.12008691,0.22386310,affine

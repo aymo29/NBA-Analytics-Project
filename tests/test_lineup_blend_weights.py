@@ -1,3 +1,10 @@
+"""Regression coverage for the preserved two-team experiments.
+
+Current all-team releases are checked by the benchmark, release, and
+dashboard-snapshot tests. Historical final-result assertions are fixture
+regressions and do not require the current production method to win.
+"""
+
 import json
 import unittest
 

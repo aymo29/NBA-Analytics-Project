@@ -13,7 +13,7 @@ import streamlit as st
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
-from dashboard.data_access import snapshot_info
+from dashboard.data_access import snapshot_info, run_query
 RESULTS_DIR = PROJECT_ROOT / "data/processed/lineup_optimizer_benchmark"
 
 METHODS = {
@@ -24,7 +24,12 @@ METHODS = {
     "base_scenario": "Base scenario score",
     "learned_blend": "Training-only learned evidence blend",
 }
-TEAMS = {"ALL": "Both teams", "HOU": "Houston Rockets", "OKC": "Oklahoma City Thunder"}
+TEAMS = {"ALL": "All 30 teams"}
+try:
+    for row in run_query("SELECT abbreviation, team_name FROM teams ORDER BY team_name").itertuples(index=False):
+        TEAMS[row.abbreviation] = row.team_name
+except (OSError, ValueError):
+    pass
 SCENARIOS = {"ALL": "All scenarios", "balanced": "Balanced", "offensive": "Offensive",
              "defensive": "Defensive", "closing": "Closing", "small_ball": "Small ball"}
 SCOPES = {"common_sample": "Common sample: identical observations",
@@ -88,8 +93,8 @@ def load_results(directory=RESULTS_DIR):
         if absent:
             raise ValueError(f"{FILES[key]} is missing columns: {sorted(absent)}")
     metadata = json.loads((directory / "metadata.json").read_text())
-    if not isinstance(metadata, dict) or metadata.get("benchmark_version") != "2.0-training-only-shots":
-        raise ValueError("Expected the version 2 training-only benchmark. Re-run the benchmark script.")
+    if not isinstance(metadata, dict) or metadata.get("benchmark_version") != "3.0-all-teams-training-only-shots":
+        raise ValueError("Expected the version 3 all-team training-only benchmark. Re-run the benchmark script.")
     if tables["metrics"].duplicated(["team_abbreviation", "scenario", "evaluation_scope", "method"]).any():
         raise ValueError("Benchmark metric identities are duplicated.")
     return tables, metadata
@@ -130,6 +135,11 @@ def show_weights(weights):
         "Upper": weights["bootstrap_ci_upper"] * 100,
     })
     st.dataframe(display.round(2), hide_index=True, width="stretch")
+    active = weights[weights["learned_weight"].gt(1e-8)]
+    if len(active) == 1:
+        component = WEIGHTS.get(active.iloc[0]["weight_name"], active.iloc[0]["weight_name"])
+        st.info(f"The constrained training fit selected only {component.lower()} for this release. "
+                "The other coefficients are zero; this does not establish better future performance.")
     if not display.empty:
         base = alt.Chart(display).encode(
             y=alt.Y("Component:N", title=None, sort=list(WEIGHTS.values()))

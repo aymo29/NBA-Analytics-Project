@@ -12,7 +12,7 @@ from dashboard.data_access import PROJECT_ROOT, connect_snapshot, run_query, sna
 class DashboardSnapshotTests(unittest.TestCase):
     def test_version_and_benchmark_match(self):
         metadata = snapshot_info()
-        self.assertEqual(metadata["model_version"], "2.0-training-only-shots")
+        self.assertEqual(metadata["model_version"], "3.0-all-teams-training-only-shots")
         for name, key in [("metadata.json", "benchmark_metadata_sha256"),
                           ("blend_weights.csv", "benchmark_weights_sha256")]:
             path = PROJECT_ROOT / "data/processed/lineup_optimizer_benchmark" / name
@@ -35,7 +35,7 @@ class DashboardSnapshotTests(unittest.TestCase):
     def test_all_teams_and_scenarios_have_ten_valid_lineups(self):
         rows = run_query("SELECT team_abbreviation, scenario, COUNT(*) AS n "
                          "FROM vw_lineup_recommendations GROUP BY team_abbreviation, scenario")
-        self.assertEqual(len(rows), 10)
+        self.assertEqual(len(rows), 150)
         self.assertTrue(rows["n"].eq(10).all())
         frame = run_query("SELECT * FROM vw_lineup_recommendations")
         for row in frame.to_dict("records"):
@@ -51,12 +51,18 @@ class DashboardSnapshotTests(unittest.TestCase):
             self.assertAlmostEqual(left, right, places=8)
 
     def test_parameterized_team_and_shot_views(self):
-        teams = run_query("SELECT team_id FROM teams WHERE abbreviation IN (%s, %s)", ("HOU", "OKC"))
-        self.assertEqual(len(teams), 2)
+        teams = run_query("SELECT DISTINCT t.team_id FROM teams t JOIN game_teams g ON g.team_id=t.team_id")
+        self.assertEqual(len(teams), 30)
         for team_id in teams["team_id"]:
             data = run_query("SELECT * FROM vw_player_shooting WHERE team_id = %s", (int(team_id),))
             self.assertGreater(len(data), 10)
             self.assertTrue(data["field_goal_percentage"].between(0, 1).all())
+
+    def test_complete_season_coverage(self):
+        frame = run_query("SELECT team_id, COUNT(*) AS games FROM game_teams GROUP BY team_id")
+        self.assertEqual(len(frame), 30)
+        self.assertTrue(frame["games"].eq(82).all())
+        self.assertEqual(int(run_query("SELECT COUNT(DISTINCT game_id) AS n FROM game_teams").iloc[0, 0]), 1230)
 
     def test_compressed_only_snapshot_and_corruption_detection(self):
         with tempfile.TemporaryDirectory() as temporary:

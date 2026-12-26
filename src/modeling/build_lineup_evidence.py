@@ -220,6 +220,15 @@ def build_pair_evidence(
         ]
     )
 
+    # A pair can share a zero-possession stint in a training block. It has
+    # no observed rating and contributes the team prior with zero reliability.
+    zero_exposure = pair_evidence["possessions"].eq(0)
+    if pair_evidence["possessions"].lt(0).any() or not np.isfinite(pair_evidence["possessions"]).all():
+        raise ValueError("Pair possessions must be finite and nonnegative.")
+    if not np.isfinite(pair_evidence.loc[~zero_exposure, "net_rating"]).all():
+        raise ValueError("A positive-possession pair is missing its observed rating.")
+    pair_evidence.loc[zero_exposure, "pair_shrunk_net_rating_vs_team"] = 0.0
+
     pair_evidence[
         "pair_shrunk_net_rating"
     ] = (

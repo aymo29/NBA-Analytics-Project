@@ -1,5 +1,6 @@
 import unittest
 from math import comb
+from itertools import combinations
 
 import pandas as pd
 
@@ -8,6 +9,8 @@ from src.modeling.build_lineup_candidates import (
     MIN_CAPABLE_SHOOTERS,
     MIN_PRIMARY_BALL_HANDLERS,
     build_lineup_candidates,
+    build_candidate_row,
+    generate_candidates,
     load_player_features,
 )
 
@@ -26,6 +29,16 @@ class LineupCandidateTests(unittest.TestCase):
             int(player_id)
             for player_id in str(lineup_key).split("-")
         ]
+
+    def test_vectorized_aggregation_preserves_original_calculation(self):
+        sample = self.players.groupby("team_id").head(6)
+        expected = []
+        for _, team in sample.groupby("team_id"):
+            team = team.sort_values("player_id").reset_index(drop=True)
+            for indices in combinations(range(len(team)), LINEUP_SIZE):
+                expected.append(build_candidate_row(team.iloc[list(indices)]))
+        pd.testing.assert_frame_equal(pd.DataFrame(expected), generate_candidates(sample),
+                                      check_exact=False, rtol=1e-12, atol=1e-12)
 
     def test_expected_candidate_counts(self) -> None:
         expected_counts = {}
@@ -51,18 +64,8 @@ class LineupCandidateTests(unittest.TestCase):
             expected_counts,
         )
 
-        self.assertEqual(
-            actual_counts["HOU"],
-            2002,
-        )
-        self.assertEqual(
-            actual_counts["OKC"],
-            4368,
-        )
-        self.assertEqual(
-            len(self.candidates),
-            6370,
-        )
+        self.assertEqual(len(actual_counts), 30)
+        self.assertEqual(len(self.candidates), sum(expected_counts.values()))
 
     def test_candidate_keys_are_unique(self) -> None:
         duplicates = self.candidates.duplicated(
@@ -159,18 +162,9 @@ class LineupCandidateTests(unittest.TestCase):
             .to_dict()
         )
 
-        self.assertEqual(
-            qualifying_counts["HOU"],
-            1710,
-        )
-        self.assertEqual(
-            qualifying_counts["OKC"],
-            3572,
-        )
-        self.assertEqual(
-            sum(qualifying_counts.values()),
-            5282,
-        )
+        self.assertEqual(len(qualifying_counts), 30)
+        self.assertTrue(all(value > 0 for value in qualifying_counts.values()))
+        self.assertLessEqual(sum(qualifying_counts.values()), len(self.candidates))
 
     def test_candidate_component_averages(
         self,
@@ -253,14 +247,13 @@ class LineupCandidateTests(unittest.TestCase):
             .to_dict()
         )
 
-        self.assertEqual(
-            observed_counts["HOU"],
-            470,
-        )
-        self.assertEqual(
-            observed_counts["OKC"],
-            580,
-        )
+        from src.config import PROCESSED_DATA_DIR
+        history = pd.read_csv(PROCESSED_DATA_DIR / "lineup_analysis.csv")
+        historical_keys = set(zip(history["team_id"], history["lineup_key"]))
+        candidate_keys = set(zip(self.candidates["team_id"], self.candidates["lineup_key"]))
+        flagged = self.candidates[self.candidates["historically_observed"]]
+        actual_keys = set(zip(flagged["team_id"], flagged["lineup_key"]))
+        self.assertEqual(actual_keys, historical_keys & candidate_keys)
 
         observed = self.candidates[
             self.candidates[

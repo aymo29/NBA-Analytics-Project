@@ -23,6 +23,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
+from scipy import sparse
 from sklearn.model_selection import TimeSeriesSplit
 
 
@@ -111,250 +112,47 @@ def load_data() -> dict[str, pd.DataFrame]:
     }
 
 
-def build_design_matrix(
-    datasets: dict[str, pd.DataFrame],
-) -> tuple[
-    pd.DataFrame,
-    np.ndarray,
-    np.ndarray,
-    list[str],
-    list[str],
-]:
-    """Create the ridge regression design matrix."""
-
-    stints = datasets[
-        "lineup_stints"
-    ].copy()
-
-    stints = stints[
-        stints["estimated_possessions"] > 0
-    ].copy()
-
-    stints["target_net_points_per_100"] = (
-        100
-        * (
-            stints["points_for"]
-            - stints["points_against"]
-        )
-        / stints["estimated_possessions"]
-    )
-
-    games = datasets["games"][
-        [
-            "game_id",
-            "game_date",
-            "home_team_id",
-            "away_team_id",
-        ]
-    ].drop_duplicates("game_id")
-
-    stints = stints.merge(
-        games,
-        on="game_id",
-        how="left",
-        validate="many_to_one",
-    )
-
-    stints["is_home"] = (
-        stints["team_id"]
-        == stints["home_team_id"]
-    ).astype(float)
-
-    player_matrix = pd.crosstab(
-        datasets[
-            "lineup_stint_players"
-        ]["stint_id"],
-        datasets[
-            "lineup_stint_players"
-        ]["player_id"],
-    )
-
-    player_matrix = (
-        player_matrix > 0
-    ).astype(float)
-
-    player_matrix.columns = [
-        f"player_{int(player_id)}"
-        for player_id in player_matrix.columns
-    ]
-
-    player_matrix = (
-        player_matrix
-        .reset_index()
-    )
-
-    model_frame = stints.merge(
-        player_matrix,
-        on="stint_id",
-        how="inner",
-        validate="one_to_one",
-    )
-
-    player_columns = [
-        column
-        for column in model_frame.columns
-        if column.startswith("player_")
-    ]
-
-    team_controls = pd.get_dummies(
-        model_frame["team_id"].astype(str),
-        prefix="team",
-        dtype=float,
-    )
-
-    opponent_controls = pd.get_dummies(
-        model_frame[
-            "opponent_team_id"
-        ].astype(str),
-        prefix="opponent",
-        dtype=float,
-    )
-
-    period_controls = pd.get_dummies(
-        model_frame["period"].astype(str),
-        prefix="period",
-        dtype=float,
-    )
-
-    context_controls = pd.concat(
-        [
-            team_controls,
-            opponent_controls,
-            period_controls,
-            model_frame[
-                ["is_home"]
-            ].reset_index(drop=True),
-        ],
-        axis=1,
-    )
-
-    context_columns = (
-        context_controls.columns.tolist()
-    )
-
-    design_frame = pd.concat(
-        [
-            model_frame[
-                player_columns
-            ].reset_index(drop=True),
-            context_controls.reset_index(
-                drop=True
-            ),
-        ],
-        axis=1,
-    )
-
-    feature_columns = (
-        player_columns + context_columns
-    )
-
-    model_frame = model_frame.sort_values(
-        [
-            "game_date",
-            "game_id",
-            "start_action_id",
-            "team_id",
-        ]
-    ).reset_index(drop=True)
-
-    design_frame = design_frame.loc[
-        model_frame.index
-    ].reset_index(drop=True)
-
-    # Recreate the design frame after sorting to guarantee
-    # exact row alignment.
-    player_features = model_frame[
-        player_columns
-    ].reset_index(drop=True)
-
-    team_controls = pd.get_dummies(
-        model_frame["team_id"].astype(str),
-        prefix="team",
-        dtype=float,
-    )
-
-    opponent_controls = pd.get_dummies(
-        model_frame[
-            "opponent_team_id"
-        ].astype(str),
-        prefix="opponent",
-        dtype=float,
-    )
-
-    period_controls = pd.get_dummies(
-        model_frame["period"].astype(str),
-        prefix="period",
-        dtype=float,
-    )
-
-    context_controls = pd.concat(
-        [
-            team_controls.reset_index(drop=True),
-            opponent_controls.reset_index(
-                drop=True
-            ),
-            period_controls.reset_index(
-                drop=True
-            ),
-            model_frame[
-                ["is_home"]
-            ].reset_index(drop=True),
-        ],
-        axis=1,
-    )
-
-    design_frame = pd.concat(
-        [
-            player_features,
-            context_controls,
-        ],
-        axis=1,
-    )
-
-    context_columns = (
-        context_controls.columns.tolist()
-    )
-
-    feature_columns = (
-        player_columns + context_columns
-    )
-
-    target = model_frame[
-        "target_net_points_per_100"
-    ].to_numpy(dtype=float)
-
-    sample_weights = model_frame[
-        "estimated_possessions"
-    ].to_numpy(dtype=float)
-
-    player_count_per_stint = (
-        design_frame[player_columns]
-        .sum(axis=1)
-    )
-
-    invalid_player_counts = int(
-        (player_count_per_stint != 5).sum()
-    )
-
-    if invalid_player_counts > 0:
-        raise RuntimeError(
-            f"{invalid_player_counts} modeling "
-            "stints do not contain five players."
-        )
-
-    if design_frame.isna().any().any():
-        raise RuntimeError(
-            "Design matrix contains missing values."
-        )
-
-    return (
-        model_frame,
-        design_frame.to_numpy(dtype=float),
-        target,
-        sample_weights,
-        player_columns,
-        feature_columns,
-    )
+def build_design_matrix(datasets):
+    """Build a sparse, chronologically aligned design for the whole league."""
+    frame = datasets["lineup_stints"].copy()
+    frame = frame[frame["estimated_possessions"].gt(0)].copy()
+    frame["target_net_points_per_100"] = 100 * (frame["points_for"] - frame["points_against"]) / frame["estimated_possessions"]
+    games = datasets["games"][["game_id", "game_date", "home_team_id", "away_team_id"]].drop_duplicates("game_id")
+    frame = frame.merge(games, on="game_id", how="left", validate="many_to_one")
+    if frame[["game_date", "home_team_id", "away_team_id"]].isna().any().any():
+        raise ValueError("A modeling stint has no matching dated game")
+    frame["is_home"] = frame["team_id"].eq(frame["home_team_id"]).astype(float)
+    frame = frame.sort_values(["game_date", "game_id", "start_action_id", "team_id"]).reset_index(drop=True)
+    members = datasets["lineup_stint_players"]
+    members = members[members["stint_id"].isin(frame["stint_id"])].copy()
+    if members.duplicated(["stint_id", "team_id", "player_id"]).any():
+        raise ValueError("The modeling memberships contain duplicate player identities")
+    counts = members.groupby("stint_id")["player_id"].nunique().reindex(frame["stint_id"], fill_value=0)
+    if not counts.eq(5).all():
+        raise ValueError("Every modeling stint must contain exactly five distinct players")
+    roster_check = members.merge(frame[["stint_id", "team_id"]], on="stint_id", validate="many_to_one", suffixes=("", "_stint"))
+    if not roster_check["team_id"].eq(roster_check["team_id_stint"]).all():
+        raise ValueError("A modeling membership belongs to a different team than its stint")
+    player_ids = sorted(members["player_id"].astype(int).unique())
+    row_lookup = dict(zip(frame["stint_id"], range(len(frame))))
+    column_lookup = {player_id: index for index, player_id in enumerate(player_ids)}
+    rows = members["stint_id"].map(row_lookup).to_numpy(dtype=int)
+    columns = members["player_id"].map(column_lookup).to_numpy(dtype=int)
+    player_matrix = sparse.csr_matrix((np.ones(len(rows)), (rows, columns)), shape=(len(frame), len(player_ids)))
+    controls = pd.concat([
+        pd.get_dummies(frame["team_id"].astype(str), prefix="team", dtype=float, sparse=True),
+        pd.get_dummies(frame["opponent_team_id"].astype(str), prefix="opponent", dtype=float, sparse=True),
+        pd.get_dummies(frame["period"].astype(str), prefix="period", dtype=float, sparse=True),
+    ], axis=1)
+    context_matrix = controls.sparse.to_coo().tocsr()
+    design = sparse.hstack([player_matrix, context_matrix, sparse.csr_matrix(frame[["is_home"]].to_numpy())], format="csr")
+    player_columns = [f"player_{player_id}" for player_id in player_ids]
+    feature_columns = player_columns + list(controls.columns) + ["is_home"]
+    target = frame["target_net_points_per_100"].to_numpy(dtype=float)
+    weights = frame["estimated_possessions"].to_numpy(dtype=float)
+    if not np.isfinite(design.data).all() or not np.isfinite(target).all():
+        raise ValueError("The regression input contains nonfinite values")
+    return frame, design, target, weights, player_columns, feature_columns
 
 
 def weighted_rmse(
@@ -414,25 +212,20 @@ def build_game_folds(
         .reset_index(drop=True)
     )
 
-    splitter = TimeSeriesSplit(
-        n_splits=number_of_splits
-    )
+    ordered_dates = pd.Series(sorted(ordered_games["game_date"].unique()))
+    splitter = TimeSeriesSplit(n_splits=number_of_splits)
 
     folds = []
 
     for train_game_indices, test_game_indices in (
-        splitter.split(ordered_games)
+        splitter.split(ordered_dates)
     ):
         train_game_ids = set(
-            ordered_games.iloc[
-                train_game_indices
-            ]["game_id"]
+            ordered_games[ordered_games["game_date"].isin(ordered_dates.iloc[train_game_indices])]["game_id"]
         )
 
         test_game_ids = set(
-            ordered_games.iloc[
-                test_game_indices
-            ]["game_id"]
+            ordered_games[ordered_games["game_date"].isin(ordered_dates.iloc[test_game_indices])]["game_id"]
         )
 
         train_rows = np.flatnonzero(
@@ -486,6 +279,7 @@ def cross_validate_alpha(
             model = Ridge(
                 alpha=alpha,
                 fit_intercept=True,
+                solver="lsqr", tol=1e-8,
             )
 
             model.fit(
@@ -604,6 +398,7 @@ def calculate_coefficient_stability(
         model = Ridge(
             alpha=best_alpha,
             fit_intercept=True,
+                solver="lsqr", tol=1e-8,
         )
 
         model.fit(
@@ -677,6 +472,7 @@ def fit_final_model(
     model = Ridge(
         alpha=best_alpha,
         fit_intercept=True,
+                solver="lsqr", tol=1e-8,
     )
 
     model.fit(
@@ -972,9 +768,7 @@ def validate_results(
         missing_coefficients > 0
         or duplicate_players > 0
         or invalid_weights > 0
-        or not np.isfinite(
-            design_matrix
-        ).all()
+        or not np.isfinite(design_matrix.data if sparse.issparse(design_matrix) else design_matrix).all()
         or not np.isfinite(target).all()
     ):
         raise RuntimeError(
@@ -1022,6 +816,8 @@ def create_ridge_plot(
     qualified = player_results[
         player_results["meets_threshold"]
     ].copy()
+
+    qualified = qualified.nlargest(30, "ridge_apm")
 
     qualified = qualified.sort_values(
         "ridge_apm",
@@ -1167,6 +963,8 @@ def create_ridge_plot(
 
 def main() -> None:
     """Build team-specific ridge adjusted plus-minus."""
+    from src.validation.validate_season_coverage import validate_season
+    validate_season()
 
     print("Loading ridge APM datasets...")
 

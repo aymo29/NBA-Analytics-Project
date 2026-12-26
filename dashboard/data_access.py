@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 import sqlite3
+import shutil
 import tempfile
 
 import pandas as pd
@@ -16,19 +17,32 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_PATH = PROJECT_ROOT / "data/dashboard/nba_analytics.sqlite"
 
 
+def _file_sha256(path):
+    value = hashlib.sha256()
+    with Path(path).open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
 @lru_cache(maxsize=4)
 def unpack_snapshot(archive, expected_hash):
-    """Materialize the committed compressed database once per process/version."""
+    """Verify and stream the compressed league-wide snapshot to a local cache."""
     destination = Path(tempfile.gettempdir()) / f"nba-analytics-{expected_hash}.sqlite"
-    if destination.is_file() and hashlib.sha256(destination.read_bytes()).hexdigest() == expected_hash:
+    if destination.is_file() and _file_sha256(destination) == expected_hash:
         return destination
-    payload = gzip.decompress(Path(archive).read_bytes())
-    if hashlib.sha256(payload).hexdigest() != expected_hash:
-        raise ValueError("The public snapshot does not match its manifest.")
-    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temporary:
-        temporary.write(payload)
-        temporary_path = Path(temporary.name)
-    os.replace(temporary_path, destination)
+    temporary_path = None
+    try:
+        with gzip.open(archive, "rb") as source:
+            with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temporary:
+                temporary_path = Path(temporary.name)
+                shutil.copyfileobj(source, temporary)
+        if _file_sha256(temporary_path) != expected_hash:
+            raise ValueError("The public snapshot does not match its manifest.")
+        os.replace(temporary_path, destination)
+    finally:
+        if temporary_path is not None and temporary_path.exists():
+            temporary_path.unlink()
     return destination
 
 
@@ -47,7 +61,7 @@ def connect_snapshot(path=SNAPSHOT_PATH):
     return sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
 
 
-def run_query(query, parameters=None, path=SNAPSHOT_PATH):
+def _read_query(query, parameters, path):
     connection = connect_snapshot(path)
     try:
         return pd.read_sql_query(
@@ -56,6 +70,20 @@ def run_query(query, parameters=None, path=SNAPSHOT_PATH):
         )
     finally:
         connection.close()
+
+
+@lru_cache(maxsize=64)
+def _cached_query(query, parameters, database_version):
+    return _read_query(query, parameters, SNAPSHOT_PATH)
+
+
+def run_query(query, parameters=None, path=SNAPSHOT_PATH):
+    parameters = tuple(parameters) if parameters is not None else ()
+    manifest = Path(path).parent / "snapshot_manifest.json"
+    if Path(path).resolve() == SNAPSHOT_PATH.resolve() and manifest.is_file():
+        version = json.loads(manifest.read_text())["database_sha256"]
+        return _cached_query(query, parameters, version).copy()
+    return _read_query(query, parameters, path)
 
 
 def snapshot_info(path=SNAPSHOT_PATH):

@@ -1,0 +1,7 @@
+method,rows,distinct_lineups,slope,intercept,status
+raw_history,43,10,0.25948110,1.31407825,affine
+shrunk_history,43,10,1.11079324,-0.56026018,affine
+phase4_production,13,3,2.59443705,2.98606305,affine
+sum_ridge_apm,54,13,1.45296214,3.02530708,affine
+base_scenario,54,13,8.12586158,2.64104282,affine
+learned_blend,54,13,8.70524463,-7.77545009,affine

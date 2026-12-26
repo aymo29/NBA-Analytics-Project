@@ -621,7 +621,7 @@ def build_training_candidates(
         required_evidence
     ].isna().any().any():
         raise ValueError(
-            "Training candidates are missing evidence."
+            "Training candidates are missing evidence: " + str(candidates[required_evidence].isna().sum().to_dict())
         )
 
     return candidates
@@ -1176,4 +1176,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    from src.modeling.benchmark_lineup_optimization import main as current_benchmark
+    current_benchmark()

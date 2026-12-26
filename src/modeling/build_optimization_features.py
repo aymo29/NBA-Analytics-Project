@@ -12,7 +12,9 @@ PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
 
 OUTPUT_PATH = PROCESSED_DIR / "player_optimization_features.csv"
 
-TARGET_TEAMS = ("HOU", "OKC")
+from src.config import TEAM_ABBREVIATIONS
+
+TARGET_TEAMS = tuple(TEAM_ABBREVIATIONS)
 
 MIN_MINUTES = 200.0
 MIN_THREE_POINT_ATTEMPTS = 50
@@ -450,7 +452,7 @@ def build_features(
 
     if set(target_teams["abbreviation"]) != set(TARGET_TEAMS):
         raise ValueError(
-            f"Could not find both target teams: {TARGET_TEAMS}"
+            f"Could not find all configured target teams: {TARGET_TEAMS}"
         )
 
     target_team_ids = set(
@@ -700,6 +702,10 @@ def build_features(
         .fillna(9999)
         .le(DEFAULT_AVAILABILITY_DAYS)
     )
+    # Restrict traded players to their most recently observed team in this
+    # input period. Training builds use only the training-period appearances.
+    latest_appearance = features.groupby("player_id")["last_game_date"].transform("max")
+    features["is_available"] &= features["last_game_date"].eq(latest_appearance)
 
     percentile_columns = {
         "assist_rate_percentile": "assists_per_36",
@@ -792,9 +798,8 @@ def build_features(
 
     features["is_primary_ball_handler"] = (
         features["is_eligible_for_optimization"]
-        & features["player_id"].isin(
-            PRIMARY_BALL_HANDLER_IDS
-        )
+        & (features["player_id"].isin(PRIMARY_BALL_HANDLER_IDS)
+           | features["data_driven_ball_handler_candidate"])
     )
 
     features["is_capable_shooter"] = (

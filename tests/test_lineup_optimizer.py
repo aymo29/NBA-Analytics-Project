@@ -56,10 +56,7 @@ class LineupOptimizerTests(unittest.TestCase):
             len(self.scored),
             expected,
         )
-        self.assertEqual(
-            len(self.scored),
-            26410,
-        )
+        self.assertEqual(self.scored["team_id"].nunique(), 30)
 
     def test_expected_scenario_counts(self) -> None:
         actual = (
@@ -78,20 +75,8 @@ class LineupOptimizerTests(unittest.TestCase):
             .to_dict()
         )
 
-        expected = {
-            ("HOU", "balanced"): 1309,
-            ("HOU", "closing"): 462,
-            ("HOU", "defensive"): 1309,
-            ("HOU", "offensive"): 1236,
-            ("HOU", "small_ball"): 597,
-            ("OKC", "balanced"): 2578,
-            ("OKC", "closing"): 1194,
-            ("OKC", "defensive"): 2578,
-            ("OKC", "offensive"): 3264,
-            ("OKC", "small_ball"): 1833,
-        }
-
-        self.assertEqual(actual, expected)
+        self.assertEqual(len(actual), 30 * len(SCENARIOS))
+        self.assertTrue(all(count >= DEFAULT_TOP_N for count in actual.values()))
 
     def test_valid_lineups_satisfy_scenario_rules(
         self,
@@ -273,7 +258,7 @@ class LineupOptimizerTests(unittest.TestCase):
 
         self.assertEqual(
             len(self.recommendations),
-            100,
+            30 * len(SCENARIOS) * DEFAULT_TOP_N,
         )
 
     def test_lineup_scores_are_valid(self) -> None:

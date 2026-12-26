@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from getpass import getpass
+import json
 import os
 
 import mysql.connector
@@ -373,6 +374,19 @@ def read_processed_csv(
     """Read a CSV from data/processed."""
 
     path = PROCESSED_DATA_DIR / name
+    if name in {"lineup_scenario_scores.csv", "lineup_recommendations.csv", "lineup_blend_learned_weights.csv", "player_optimization_features.csv"}:
+        pointer_path = PROCESSED_DATA_DIR / "lineup_model_releases/prepared.json"
+        if pointer_path.is_file():
+            pointer = json.loads(pointer_path.read_text())
+            root = PROCESSED_DATA_DIR / "lineup_model_releases"
+            candidate = (root / pointer["release_id"] / name).resolve()
+            if not candidate.is_relative_to(root.resolve()):
+                raise ValueError("The prepared MySQL release points outside its release directory")
+            path = candidate
+        elif (PROCESSED_DATA_DIR / "lineup_optimizer_benchmark/metadata.json").is_file():
+            metadata = json.loads((PROCESSED_DATA_DIR / "lineup_optimizer_benchmark/metadata.json").read_text())
+            if str(metadata.get("benchmark_version", "")).startswith("3.0-"):
+                raise ValueError("Prepare the all-team model release before loading MySQL: python -m src.modeling.build_lineup_release")
 
     if not path.exists():
         if required:

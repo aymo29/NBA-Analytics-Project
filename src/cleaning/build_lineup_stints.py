@@ -65,90 +65,33 @@ def score_at_sequence(
     return parsed_score or (0, 0)
 
 
-def estimate_team_possessions(
-    events: pd.DataFrame,
-    team_id: int,
-) -> float:
-    """Estimate possessions for one team within a stint."""
-
-    event_team_ids = pd.to_numeric(
-        events["team_id"],
-        errors="coerce",
-    ).fillna(0).astype(int)
-
-    team_events = events[
-        event_team_ids == int(team_id)
-    ]
-
-    field_goal_attempts = int(
-        team_events["event_type"]
-        .isin([1, 2])
-        .sum()
-    )
-
-    free_throw_attempts = int(
-        (team_events["event_type"] == 3).sum()
-    )
-
-    turnovers = int(
-        (team_events["event_type"] == 5).sum()
-    )
-
-    offensive_rebounds = 0
+def estimate_possessions_by_team(events: pd.DataFrame) -> dict[int, float]:
+    """Count both teams in one pass through a chronologically ordered stint."""
+    ordered = events if events["sequence_order"].is_monotonic_increasing else events.sort_values("sequence_order")
+    counts = {}
     last_missed_team = None
-
-    ordered_events = events.sort_values(
-        "sequence_order"
-    )
-
-    for row in ordered_events.itertuples(
-        index=False
-    ):
-        event_type = int(row.event_type)
-
+    for event_type, raw_team in ordered[["event_type", "team_id"]].itertuples(index=False, name=None):
+        event_type = int(event_type)
+        team = int(raw_team) if pd.notna(raw_team) and int(raw_team) != 0 else None
+        if team is not None:
+            values = counts.setdefault(team, [0, 0, 0, 0])
+            values[0] += int(event_type in {1, 2})
+            values[1] += int(event_type == 3)
+            values[3] += int(event_type == 5)
         if event_type == 2:
-            last_missed_team = (
-                int(row.team_id)
-                if pd.notna(row.team_id)
-                else None
-            )
-
+            last_missed_team = team
         elif event_type == 4:
-            rebound_team = (
-                int(row.team_id)
-                if pd.notna(row.team_id)
-                else None
-            )
-
-            if (
-                rebound_team == int(team_id)
-                and last_missed_team == int(team_id)
-            ):
-                offensive_rebounds += 1
-
+            if team is not None and last_missed_team == team:
+                counts.setdefault(team, [0, 0, 0, 0])[2] += 1
             last_missed_team = None
-
-        elif event_type not in (
-            3,
-            6,
-            8,
-            9,
-            10,
-            11,
-            12,
-            13,
-            18,
-        ):
+        elif event_type not in {3, 6, 8, 9, 10, 11, 12, 13, 18}:
             last_missed_team = None
+    return {team: max(0.0, fga + 0.44 * fta - offensive_rebounds + turnovers)
+            for team, (fga, fta, offensive_rebounds, turnovers) in counts.items()}
 
-    possessions = (
-        field_goal_attempts
-        + 0.44 * free_throw_attempts
-        - offensive_rebounds
-        + turnovers
-    )
 
-    return max(0.0, possessions)
+def estimate_team_possessions(events: pd.DataFrame, team_id: int) -> float:
+    return estimate_possessions_by_team(events).get(int(team_id), 0.0)
 
 
 def selected_team_ids(
@@ -713,17 +656,18 @@ def main() -> None:
 
     next_stint_id = 1
     total_removed_actions = 0
+    box_groups = {str(key): frame for key, frame in boxscores.groupby("game_id", sort=False)}
+    event_groups = {str(key): frame for key, frame in play_by_play.groupby("game_id", sort=False)}
 
-    for game in games.itertuples(
+    for game_index, game in enumerate(games.itertuples(
         index=False
-    ):
-        game_box = boxscores[
-            boxscores["game_id"]
-            == game.game_id
-        ]
+    ), 1):
+        if game_index == 1 or game_index % 25 == 0 or game_index == len(games):
+            print(f"Reconstructing NBA game {game_index}/{len(games)}: {game.game_id}", flush=True)
+        game_box = box_groups.get(str(game.game_id), boxscores.iloc[:0])
 
         events, removed_actions = prepare_events(
-            play_by_play,
+            event_groups.get(str(game.game_id), play_by_play.iloc[:0]),
             game.game_id,
         )
 
@@ -829,6 +773,7 @@ def main() -> None:
                 segment.iloc[-1]["action_id"]
             )
 
+            segment_possessions = estimate_possessions_by_team(segment)
             for team_id in team_ids:
                 if team_id not in selected_ids:
                     continue
@@ -877,19 +822,8 @@ def main() -> None:
                         end_home - start_home
                     )
 
-                team_possessions = (
-                    estimate_team_possessions(
-                        segment,
-                        team_id,
-                    )
-                )
-
-                opponent_possessions = (
-                    estimate_team_possessions(
-                        segment,
-                        opponent_id,
-                    )
-                )
+                team_possessions = segment_possessions.get(team_id, 0.0)
+                opponent_possessions = segment_possessions.get(opponent_id, 0.0)
 
                 possessions = (
                     team_possessions

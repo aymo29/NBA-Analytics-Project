@@ -13,3 +13,6 @@ data/processed/*.joblib
 # Rebuilt release payloads; public demo ships a verified compressed snapshot.
 data/processed/lineup_model_releases/
 data/dashboard/*.sqlite
+data/cache/
+data/staging/
+*.refresh-tmp

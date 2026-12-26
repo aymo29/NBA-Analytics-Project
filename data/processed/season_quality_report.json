@@ -1,0 +1,16 @@
+{
+  "status": "passed",
+  "season": "2024-25",
+  "teams": 30,
+  "games": 1230,
+  "team_games": 2460,
+  "shots": 219527,
+  "lineup_stints": 74278,
+  "stint_player_records": 371390,
+  "positive_minute_player_games": 26301,
+  "minute_tolerance_seconds": 6.0,
+  "maximum_player_minute_error_seconds": 3.8199999999999363,
+  "mean_player_minute_error_seconds": 0.23161400707198304,
+  "player_games_outside_minute_tolerance": 0,
+  "score_mismatches": 0
+}

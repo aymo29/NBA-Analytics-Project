@@ -8,3 +8,11 @@ data/dashboard/*.sqlite
 data/processed/lineup_model_releases
 .venv
 venv
+
+# The container serves the committed snapshot; it does not train models.
+data/raw
+data/cache
+data/staging
+data/processed/*.joblib
+notebooks
+tests

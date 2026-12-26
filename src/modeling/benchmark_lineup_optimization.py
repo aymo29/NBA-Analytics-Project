@@ -14,6 +14,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from src.config import LINEUP_MODEL_VERSION
 import sklearn
 
 from src.cleaning.build_expected_shots import (
@@ -307,9 +309,9 @@ def snapshot_stability(earlier, later):
 
 def write_report(directory, metrics, metadata):
     overall = metrics[metrics["team_abbreviation"].eq("ALL") & metrics["scenario"].eq("ALL")]
-    lines = ["# Phase 5 training-only optimizer benchmark", "",
-             "This is a new benchmark version. Earlier production results, including the",
-             "dashboard's 0.3547 result, remain legacy results and are not overwritten.", "",
+    lines = ["# All-team training-only optimizer benchmark", "",
+             "This release covers all 30 teams in the 2024–25 regular season.",
+             "Earlier two-team benchmark results are preserved separately as legacy studies.", "",
              "## Evaluation rules", "",
              "- Shot models are fitted separately on each training block, never on the final block.",
              "- The blend is learned in the middle block and frozen before final evaluation.",
@@ -381,7 +383,7 @@ def main():
     top_metrics, selections = evaluate_top_five(later_top, final_outcomes)
     stability = snapshot_stability(earlier_top, later_top)
     metadata = {
-        "benchmark_version": "2.0-training-only-shots",
+        "benchmark_version": LINEUP_MODEL_VERSION,
         "python": platform.python_version(), "numpy": np.__version__,
         "pandas": pd.__version__, "scikit_learn": sklearn.__version__,
         "target": TARGET_COLUMN, "minimum_future_possessions": 25,
@@ -394,6 +396,7 @@ def main():
         "middle_pipeline": early_metadata, "final_pipeline": late_metadata,
         "calibration": "nonnegative affine; middle block only; all methods",
         "legacy_production_files_modified": False,
+        "teams": sorted(teams.loc[teams["team_id"].isin(stints["team_id"]), "abbreviation"].tolist()),
     }
     directory = args.output_dir.resolve()
     directory.mkdir(parents=True, exist_ok=True)

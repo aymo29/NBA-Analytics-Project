@@ -6,6 +6,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from src.config import TEAM_ABBREVIATIONS
+
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
@@ -893,7 +895,7 @@ def parse_arguments() -> argparse.Namespace:
 
     parser.add_argument(
         "--team",
-        choices=["HOU", "OKC"],
+        choices=TEAM_ABBREVIATIONS,
     )
 
     parser.add_argument(
@@ -938,15 +940,14 @@ def main() -> None:
 
     candidates = load_candidates()
     scored = score_scenarios(candidates)
+    # The public release freezes a separately versioned training-only blend.
+    from src.modeling.build_lineup_release import read_benchmark, reweight_scores
+    _, production_weights, _ = read_benchmark()
+    scored = reweight_scores(scored, production_weights)
 
     recommendations = build_recommendations(
         scored,
         top_n=DEFAULT_TOP_N,
-    )
-
-    scored.to_csv(
-        SCORED_OUTPUT_PATH,
-        index=False,
     )
 
     recommendations.to_csv(
@@ -992,8 +993,8 @@ def main() -> None:
             ].to_string(index=False)
         )
 
-    print(f"\nScored rows written: {len(scored)}")
-    print(f"Saved: {SCORED_OUTPUT_PATH}")
+    print(f"\nScored rows evaluated: {len(scored)}")
+    print("Full current scores are stored in the prepared versioned model release.")
     print(
         f"Recommendation rows written: "
         f"{len(recommendations)}"

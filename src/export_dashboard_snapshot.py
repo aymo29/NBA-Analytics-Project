@@ -1,4 +1,4 @@
-"""Build the read-only dashboard database from a verified v2 release."""
+"""Build the read-only dashboard database from a verified all-team release."""
 
 from __future__ import annotations
 
@@ -31,9 +31,9 @@ SCORE_COLUMNS = [
 ]
 
 
-def read_csv(path):
+def read_csv(path, usecols=None):
     columns = pd.read_csv(path, nrows=0).columns
-    frame = pd.read_csv(path, dtype={"game_id": str} if "game_id" in columns else None)
+    frame = pd.read_csv(path, usecols=usecols, dtype={"game_id": str} if "game_id" in columns else None)
     if "game_id" in frame:
         frame["game_id"] = frame["game_id"].str.zfill(10)
     return frame
@@ -62,7 +62,7 @@ def build_snapshot(output=DEFAULT_OUTPUT):
     for name in ["player_optimization_features", "lineup_blend_learned_weights"]:
         tables[name] = read_csv(release / f"{name}.csv")
     for name in ["lineup_scenario_scores", "lineup_recommendations"]:
-        tables[name] = read_csv(release / f"{name}.csv")[SCORE_COLUMNS]
+        tables[name] = read_csv(release / f"{name}.csv", usecols=SCORE_COLUMNS)
     tables["lineup_benchmark_metrics"] = read_csv(benchmark / "metrics.csv")
     raw = tables["lineup_analysis"].rename(
         columns={"player_names": "lineup_players", "stints_played": "stints"}
@@ -72,6 +72,11 @@ def build_snapshot(output=DEFAULT_OUTPUT):
         "points_for", "points_against", "offensive_rating", "defensive_rating", "net_rating",
         "expected_offensive_rating",
     ]]
+    ingestion_path = PROJECT_ROOT / "data/raw/ingestion_manifest.json"
+    ingestion = json.loads(ingestion_path.read_text()) if ingestion_path.is_file() else {}
+    quality = json.loads((PROJECT_ROOT / "data/processed/season_quality_report.json").read_text())
+    if quality.get("status") != "passed":
+        raise ValueError("The complete-season data quality checks must pass before exporting the dashboard")
     metadata = {
         "snapshot_schema": 1, "model_version": manifest["model_version"],
         "release_id": manifest["release_id"], "snapshot_as_of": manifest["snapshot_as_of"],
@@ -79,6 +84,10 @@ def build_snapshot(output=DEFAULT_OUTPUT):
         "benchmark_metadata_sha256": sha256(benchmark / "metadata.json"),
         "benchmark_weights_sha256": sha256(benchmark / "blend_weights.csv"),
         "tables": {name: len(frame) for name, frame in tables.items()},
+        "teams_covered": sorted(tables["game_teams"]["team_id"].unique().astype(int).tolist()),
+        "data_refreshed_at_utc": ingestion.get("refreshed_at_utc"),
+        "source": ingestion.get("source", "Official NBA data feeds"),
+        "data_quality": quality,
     }
     output = Path(output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -122,15 +131,21 @@ def build_snapshot(output=DEFAULT_OUTPUT):
                 LEFT JOIN shot_expected_values x
                   ON x.game_id = s.game_id AND x.event_number = s.event_number
                 GROUP BY s.player_id, p.full_name, s.team_id;
+                CREATE INDEX idx_players_id ON players(player_id);
                 CREATE INDEX idx_shots_team_player ON shots(team_id, player_id);
                 CREATE INDEX idx_expected_shots ON shot_expected_values(game_id, event_number);
                 CREATE INDEX idx_stint_membership ON lineup_stint_players(team_id, stint_id, player_id);
+                CREATE INDEX idx_stints_team_game ON lineup_stints(team_id, game_id, stint_id);
+                CREATE INDEX idx_members_player ON lineup_stint_players(team_id, player_id, stint_id);
+                CREATE INDEX idx_game_teams ON game_teams(team_id, game_id);
                 CREATE INDEX idx_scenario_lookup ON lineup_scenario_scores(team_id, scenario, scenario_rank);
             """)
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ValueError("The dashboard snapshot failed SQLite integrity checks.")
-            if connection.execute("SELECT COUNT(*) FROM lineup_recommendations").fetchone()[0] != 100:
-                raise ValueError("The dashboard snapshot must contain 100 recommendations.")
+            recommendations = tables["lineup_recommendations"]
+            counts = recommendations.groupby(["team_id", "scenario"]).size()
+            if len(metadata["teams_covered"]) != 30 or len(counts) != 150 or not counts.eq(10).all():
+                raise ValueError("The public snapshot must cover 30 teams and ten lineups for all five scenarios.")
             connection.commit()
         finally:
             connection.close()
@@ -138,7 +153,7 @@ def build_snapshot(output=DEFAULT_OUTPUT):
     (output.parent / "snapshot_manifest.json").write_text(
         json.dumps({**metadata, "database_sha256": sha256(output)}, indent=2) + "\n"
     )
-    output.with_suffix(".sqlite.gz").write_bytes(gzip.compress(output.read_bytes(), mtime=0))
+    output.with_suffix(".sqlite.gz").write_bytes(gzip.compress(output.read_bytes(), compresslevel=6, mtime=0))
     (output.parent / "model_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     LOGGER.info("Public snapshot ready: %s (%s bytes)", output, output.stat().st_size)
     return output

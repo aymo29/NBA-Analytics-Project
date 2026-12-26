@@ -1346,4 +1346,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    # Keep historical helper functions available for regression tests while
+    # routing the public command through the current leakage-corrected recipe.
+    from src.modeling.benchmark_lineup_optimization import main as current_benchmark
+    current_benchmark()

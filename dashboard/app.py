@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import sys
 import sqlite3
 
@@ -23,7 +24,7 @@ st.set_page_config(
 
 st.title("NBA Analytics Dashboard")
 st.caption(
-    "Houston Rockets and Oklahoma City Thunder — 2024–25 Regular Season"
+    "All 30 NBA teams — 2024–25 Regular Season"
 )
 
 
@@ -41,6 +42,13 @@ st.caption(
     f"Snapshot as of {model_info['snapshot_as_of']} | "
     f"Release {model_info['release_id']}"
 )
+if model_info.get("data_refreshed_at_utc"):
+    st.sidebar.caption(f"Source refreshed: {model_info['data_refreshed_at_utc'][:10]} UTC")
+refresh_status_path = PROJECT_ROOT / "data/dashboard/refresh_status.json"
+if refresh_status_path.is_file():
+    refresh_status = json.loads(refresh_status_path.read_text())
+    if refresh_status.get("status") == "success":
+        st.sidebar.caption(f"Last successful source check: {refresh_status['checked_at_utc'][:10]} UTC")
 
 
 # Team selection.
@@ -50,7 +58,7 @@ SELECT
     team_name,
     abbreviation
 FROM teams
-WHERE abbreviation IN ('HOU', 'OKC')
+WHERE EXISTS (SELECT 1 FROM game_teams g WHERE g.team_id = teams.team_id)
 ORDER BY team_name;
 """
 
@@ -1082,6 +1090,16 @@ st.write(
     "across five game situations."
 )
 
+active_weights = model_info.get("blend_weights", {})
+if active_weights:
+    st.caption(
+        "Active scoring weights: "
+        f"scenario features {active_weights.get('base', 0):.0%}, "
+        f"lineup history {active_weights.get('history', 0):.0%}, "
+        f"teammate pairs {active_weights.get('pair', 0):.0%}. "
+        "The selected situation also determines which lineup constraints apply."
+    )
+
 scenario_labels = {
     "balanced": "Balanced",
     "offensive": "Offensive",
@@ -1667,8 +1685,8 @@ with st.expander("Methodology and limitations"):
         ### Data source
 
         Game, box-score, play-by-play, and shot-chart records originate
-        from NBA.com Stats and were collected through the `nba_api`
-        Python package.
+        from official NBA Stats and NBA live-data feeds. Historical game logs,
+        box scores, play-by-play, and shot charts are validated before publication.
 
         ### Expected-shot model
 
@@ -1726,7 +1744,7 @@ with st.expander("Methodology and limitations"):
 
         ### Project scope
 
-        This version covers the Houston Rockets and Oklahoma City Thunder
+        This version covers all 30 NBA teams
         during the 2024–25 regular season.
         """
     )
@@ -1735,12 +1753,12 @@ st.divider()
 
 st.caption(
     "NBA Analytics Portfolio Project | "
-    "Houston Rockets and Oklahoma City Thunder | "
+    "All 30 NBA teams | "
     "2024–25 Regular Season"
 )
 
 with st.sidebar:
     st.divider()
-    st.caption("Data: NBA.com Stats via nba_api")
+    st.caption("Data: Official NBA Stats and live-data feeds")
     st.caption("Season: 2024–25 Regular Season")
-    st.caption("Teams: HOU and OKC")
+    st.caption(f"Teams: {len(teams_df)} NBA teams")

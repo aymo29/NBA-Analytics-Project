@@ -2,6 +2,7 @@ import unittest
 from itertools import combinations
 
 import numpy as np
+import pandas as pd
 
 from src.modeling.build_lineup_evidence import (
     PAIR_COUNT_PER_LINEUP,
@@ -48,17 +49,30 @@ class LineupEvidenceTests(unittest.TestCase):
             cls.scoring_candidates
         )
 
+    def test_zero_possession_pair_uses_the_team_prior(self):
+        pairs = pd.DataFrame([{"team_id": 1, "team_abbreviation": "TST",
+                               "possessions": 0.0, "net_rating": np.nan}])
+        candidates = pd.DataFrame([{"team_id": 1, "team_abbreviation": "TST", "team_net_rating": 4.0}])
+        result = build_pair_evidence(pairs, candidates)
+        self.assertEqual(result.loc[0, "pair_shrunk_net_rating"], 4.0)
+        self.assertEqual(result.loc[0, "pair_shrunk_net_rating_vs_team"], 0.0)
+        self.assertEqual(result.loc[0, "pair_shrinkage_weight"], 0.0)
+        self.assertTrue(pd.isna(result.loc[0, "net_rating"]))
+        pairs.loc[0, "possessions"] = 10
+        with self.assertRaisesRegex(ValueError, "positive-possession"):
+            build_pair_evidence(pairs, candidates)
+
     def test_expected_evidence_row_counts(
         self,
     ) -> None:
         self.assertEqual(
             len(self.pair_evidence),
-            273,
+            len(self.raw_pairs),
         )
 
         self.assertEqual(
             len(self.lineup_evidence),
-            6370,
+            len(self.raw_candidates),
         )
 
     def test_evidence_keys_are_unique(
@@ -108,6 +122,8 @@ class LineupEvidenceTests(unittest.TestCase):
             )
         )
 
+        expected_value = expected_value.where(self.pair_evidence["possessions"].gt(0), 0.0)
+
         self.assertTrue(
             np.allclose(
                 self.pair_evidence[
@@ -130,8 +146,8 @@ class LineupEvidenceTests(unittest.TestCase):
         ].abs()
 
         self.assertTrue(
-            shrunk_magnitude.le(
-                raw_magnitude + 0.0001
+            shrunk_magnitude[self.pair_evidence["possessions"].gt(0)].le(
+                raw_magnitude[self.pair_evidence["possessions"].gt(0)] + 0.0001
             ).all()
         )
 
@@ -206,26 +222,12 @@ class LineupEvidenceTests(unittest.TestCase):
     def test_pair_coverage_matches_dataset(
         self,
     ) -> None:
-        hou = self.lineup_evidence[
-            self.lineup_evidence[
-                "team_abbreviation"
-            ].eq("HOU")
-        ]
-
-        okc = self.lineup_evidence[
-            self.lineup_evidence[
-                "team_abbreviation"
-            ].eq("OKC")
-        ]
-
-        self.assertTrue(
-            hou["pair_coverage"].eq(1.0).all()
-        )
-
-        self.assertGreaterEqual(
-            float(okc["pair_coverage"].min()),
-            0.9,
-        )
+        observed_pairs = {(int(row.team_id), int(row.player_id_a), int(row.player_id_b))
+                          for row in self.raw_pairs.itertuples(index=False)}
+        expected = [sum((int(row.team_id), a, b) in observed_pairs
+                        for a, b in combinations(parse_lineup_key(row.lineup_key), 2)) / PAIR_COUNT_PER_LINEUP
+                    for row in self.lineup_evidence.itertuples(index=False)]
+        self.assertTrue(np.allclose(self.lineup_evidence["pair_coverage"], expected))
 
         self.assertTrue(
             self.lineup_evidence[

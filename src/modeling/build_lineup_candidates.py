@@ -4,6 +4,7 @@ from itertools import combinations
 from math import comb
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 
@@ -389,44 +390,63 @@ def build_candidate_row(
     return row
 
 
-def generate_candidates(
-    player_features: pd.DataFrame,
-) -> pd.DataFrame:
-    candidate_rows = []
-
-    for _, team_frame in player_features.groupby(
-        "team_id"
-    ):
-        team_frame = team_frame.sort_values(
-            "player_id"
-        ).reset_index(drop=True)
-
-        if len(team_frame) < LINEUP_SIZE:
-            raise ValueError(
-                f"{team_frame['team_abbreviation'].iloc[0]} "
-                "has fewer than five available players."
-            )
-
-        for player_indices in combinations(
-            range(len(team_frame)),
-            LINEUP_SIZE,
-        ):
-            lineup = team_frame.iloc[
-                list(player_indices)
-            ].copy()
-
-            candidate_rows.append(
-                build_candidate_row(lineup)
-            )
-
-    candidates = pd.DataFrame(candidate_rows)
-
-    if candidates.empty:
-        raise ValueError(
-            "No five-player candidates were generated."
-        )
-
-    return candidates
+def generate_candidates(player_features: pd.DataFrame) -> pd.DataFrame:
+    """Enumerate five-player combinations with vectorized numeric aggregation."""
+    frames = []
+    for _, team in player_features.groupby("team_id"):
+        team = team.sort_values("player_id").reset_index(drop=True)
+        if len(team) < LINEUP_SIZE:
+            raise ValueError(f"{team['team_abbreviation'].iloc[0]} has fewer than five available players.")
+        indices = np.array(list(combinations(range(len(team)), LINEUP_SIZE)), dtype=int)
+        ids = team["player_id"].to_numpy(dtype=int)[indices]
+        names = team["full_name"].astype(str).to_numpy()[indices]
+        positions = team["position_group"].astype(str).to_numpy()[indices]
+        def count(column):
+            return team[column].to_numpy(dtype=int)[indices].sum(axis=1)
+        handlers, shooters = count("is_primary_ball_handler"), count("is_capable_shooter")
+        guards, wings, bigs = count("is_guard"), count("is_wing"), count("is_big")
+        keys = ["-".join(map(str, row)) for row in ids]
+        data = {
+            "team_id": int(team.team_id.iloc[0]), "team_name": str(team.team_name.iloc[0]),
+            "team_abbreviation": str(team.team_abbreviation.iloc[0]),
+            "lineup_key": keys, "player_ids": keys,
+            "player_names": [", ".join(row) for row in names],
+            "position_groups": [", ".join(row) for row in positions],
+            "lineup_size": LINEUP_SIZE, "available_player_count": count("is_available"),
+            "primary_ball_handler_count": handlers, "capable_shooter_count": shooters,
+            "guard_count": guards, "wing_count": wings, "big_count": bigs,
+            "has_primary_ball_handler": handlers >= MIN_PRIMARY_BALL_HANDLERS,
+            "has_two_capable_shooters": shooters >= MIN_CAPABLE_SHOOTERS,
+            "has_guard": guards > 0, "has_wing": wings > 0, "has_big": bigs > 0,
+            "meets_core_constraints": (handlers >= MIN_PRIMARY_BALL_HANDLERS) & (shooters >= MIN_CAPABLE_SHOOTERS),
+            "core_constraint_status": [constraint_failure_reason(int(a), int(b)) for a, b in zip(handlers, shooters)],
+        }
+        metrics = {
+            "projected_offense_score": ("projected_offense_score", np.nanmean),
+            "projected_defense_score": ("projected_defense_score", np.nanmean),
+            "spacing_score": ("spacing_score", np.nanmean),
+            "turnover_risk_score": ("turnover_risk_score", np.nanmean),
+            "lineup_ridge_apm": ("ridge_apm", np.nansum),
+            "mean_ridge_apm": ("ridge_apm", np.nanmean),
+            "mean_impact_reliability": ("impact_reliability", np.nanmean),
+            "minimum_impact_reliability": ("impact_reliability", np.nanmin),
+            "mean_ball_handler_score": ("ball_handler_score", np.nanmean),
+            "maximum_ball_handler_score": ("ball_handler_score", np.nanmax),
+            "mean_shrunk_three_point_percentage": ("shrunk_three_point_percentage", np.nanmean),
+            "mean_shooting_over_expected_per_100": ("shooting_over_expected_per_100_attempts", np.nanmean),
+            "minimum_player_minutes": ("minutes", np.nanmin),
+            "total_player_minutes": ("minutes", np.nansum),
+        }
+        for output, (column, operation) in metrics.items():
+            data[output] = operation(team[column].to_numpy(dtype=float)[indices], axis=1)
+        for slot in range(LINEUP_SIZE):
+            data[f"player_{slot+1}_id"] = ids[:, slot]
+            data[f"player_{slot+1}_name"] = names[:, slot]
+            data[f"player_{slot+1}_position"] = positions[:, slot]
+        frames.append(pd.DataFrame(data))
+    if not frames:
+        raise ValueError("No five-player candidates were generated.")
+    return pd.concat(frames, ignore_index=True)
 
 
 def add_team_baselines(
